@@ -22,15 +22,18 @@ the General, Patterns, Samples, Instruments and Comments tabs with their
 original upper and lower halves, among them the order list, the pattern editor,
 the sample editor, the envelope editor and the sample map,
 playback through OpenMPT's own PulseAudio output (also works with PipeWire),
-the time-stretch calculator, light and dark mode.
+the settings window with all pages except the one for updates, saving
+automatically, the time-stretch calculator, light and dark mode.
 
 Not there yet:
 
 * The tabs are complete, but only their main functions have been tested.
   Commands that open a dialog which is not ported yet show a message instead.
-* MIDI, plugin editors, most settings pages, autosave, resizable dialogs, the
-  start screen and the crash handler. `app/NotPorted.cpp` lists the missing
+* MIDI devices, plugin editors, resizable dialogs, the start screen and the
+  crash handler. `app/NotPorted.cpp` lists the missing
   functions; reaching one shows a message instead of doing anything.
+* The check for updates and its settings page are left out, because it only
+  offers versions for Windows. The page for MIDI has no devices yet.
 * The instrument library lists mounted folders instead of drives. Sound banks
   (DLS, SF2) in the tree have not been tested.
 * Fractional display scaling has not been tested.

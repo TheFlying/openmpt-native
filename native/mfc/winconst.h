@@ -1005,3 +1005,30 @@
 #define REG_DWORD 4
 #define LODWORD(value) (static_cast<DWORD>(static_cast<uint64_t>(value) & 0xFFFFFFFF))
 #define HIDWORD(value) (static_cast<DWORD>(static_cast<uint64_t>(value) >> 32))
+
+// Lists with groups
+#define LVIF_GROUPID 0x100
+#define LVGF_HEADER 1
+#define LVGF_GROUPID 0x10
+#define LVGA_HEADER_LEFT 1
+#define LVGS_COLLAPSIBLE 8
+#define LVGROUP_V5_SIZE sizeof(LVGROUP)
+#define LVM_INSERTITEMW 0x104D
+#define LVS_EX_GRIDLINES 1
+#define CLBN_CHKCHANGE 40
+
+#define ID_APPLY_NOW 0x3021
+#define PSBTN_OK 3
+#define PSBTN_APPLYNOW 4
+#define PSBTN_CANCEL 5
+#define CF_SCREENFONTS 1
+#define CF_EFFECTS 0x100
+#define CF_FORCEFONTEXIST 0x10000
+#define CF_NOSCRIPTSEL 0x800000
+#define CC_RGBINIT 1
+#define CC_FULLOPEN 2
+#define WM_CTLCOLOR_REFLECT 0x2019
+#define FOF_NO_UI 0x614
+#define EM_LIMITTEXT 0xC5
+#define IDI_HAND MAKEINTRESOURCE(32513)
+#define Edit_LimitText(edit, length) ::SendMessage(edit, EM_SETLIMITTEXT, length, 0)

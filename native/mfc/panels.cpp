@@ -926,13 +926,22 @@ protected:
 			item.hDC = &dc;
 			item.rcItem = {0, 0, width(), height()};
 			FromQt([&] {
-				if(auto button = dynamic_cast<CButton *>(host->m_wnd))
-					button->DrawItem(&item);
+				// The dialog draws the button or leaves that to the class of the button
+				LRESULT result = 0;
+				CWnd *dialog = host->m_wnd->GetParent();
+				if(!dialog || !dialog->FindHandler(AFX_MSGMAP_ENTRY::Message, WM_DRAWITEM, 0, 0, static_cast<WPARAM>(host->m_id), reinterpret_cast<LPARAM>(&item), result, true))
+					host->m_wnd->OnDrawItem(host->m_id, &item);
 			});
 		}
 		QPainter{this}.drawImage(0, 0, picture);
 	}
 };
+void CWnd::OnDrawItem(int, LPDRAWITEMSTRUCT item)
+{
+	ControlHost *host = ControlHost::Of(item->hwndItem);
+	if(auto button = host ? dynamic_cast<CButton *>(host->m_wnd) : nullptr)
+		button->DrawItem(item);
+}
 QWidget *CreateOwnerDrawButton(QWidget *parent) { return new OwnerDrawButton{parent}; }
 
 INT_PTR CColorDialog::DoModal()

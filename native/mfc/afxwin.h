@@ -194,6 +194,7 @@ public:
 	CSize Size() const { return {Width(), Height()}; }
 	CPoint TopLeft() const { return {left, top}; }
 	CPoint BottomRight() const { return {right, bottom}; }
+	CPoint &BottomRight() { return *reinterpret_cast<CPoint *>(&right); }
 	CPoint CenterPoint() const { return {(left + right) / 2, (top + bottom) / 2}; }
 	BOOL IsRectEmpty() const { return ::IsRectEmpty(this); }
 	BOOL IsRectNull() const { return !left && !top && !right && !bottom; }
@@ -386,6 +387,9 @@ inline void AfxCallCommand(T *self, Tret (Tbase::*func)()) { (self->*func)(); }
 #define ON_NOTIFY_RANGE(code, first, last, func) AFX_ENTRY_(Notify, 0, code, first, last, (self->*(func))(AFX_CMD_->id, AFX_CMD_->notify, &AFX_CMD_->result);)
 #define ON_NOTIFY_EX(code, first, func) AFX_ENTRY_(Notify, 0, code, first, first, return (self->*(func))(AFX_CMD_->id, AFX_CMD_->notify, &AFX_CMD_->result) != FALSE;)
 #define ON_NOTIFY_EX_RANGE(code, first, last, func) AFX_ENTRY_(Notify, 0, code, first, last, return (self->*(func))(AFX_CMD_->id, AFX_CMD_->notify, &AFX_CMD_->result) != FALSE;)
+#define ON_WM_DRAWITEM() AFX_ENTRY_(Message, WM_DRAWITEM, 0, 0, 0, self->OnDrawItem(static_cast<int>(w), reinterpret_cast<LPDRAWITEMSTRUCT>(l));)
+#define ON_CLBN_CHKCHANGE(id, func) ON_CONTROL(CLBN_CHKCHANGE, id, func)
+#define ON_WM_CTLCOLOR_REFLECT() AFX_ENTRY_(Message, WM_CTLCOLOR_REFLECT, 0, 0, 0, result = reinterpret_cast<LRESULT>(self->CtlColor(reinterpret_cast<CDC *>(w), static_cast<UINT>(l)));)
 #define ON_NOTIFY_REFLECT(code, func) AFX_ENTRY_(Reflect, 0, code, 0, 0, (self->*static_cast<void (std::remove_pointer_t<decltype(self)>::*)(NMHDR *, LRESULT *)>(func))(AFX_CMD_->notify, &AFX_CMD_->result);)
 #define ON_CBN_SETFOCUS(id, func) ON_CONTROL(CBN_SETFOCUS, id, func)
 #define ON_CBN_SELENDCANCEL(id, func) ON_CONTROL(CBN_SELENDCANCEL, id, func)
@@ -469,6 +473,7 @@ public:
 protected:
 	static const AFX_MSGMAP *GetThisMessageMap();
 	virtual const AFX_MSGMAP *GetMessageMap() const;
+public:
 	bool FindHandler(AFX_MSGMAP_ENTRY::Kind kind, UINT message, int code, UINT id, WPARAM w, LPARAM l, LRESULT &result, bool call = true);
 };
 
@@ -674,6 +679,7 @@ public:
 	int GetMenuString(UINT id, CString &text, UINT flags) const;
 	CMenu *GetSubMenu(int pos) const { return FromHandle(::GetSubMenu(m_hMenu, pos)); }
 	BOOL TrackPopupMenu(UINT flags, int x, int y, CWnd *wnd, const RECT *rect = nullptr);
+	BOOL TrackPopupMenuEx(UINT flags, int x, int y, CWnd *wnd, TPMPARAMS *) { return TrackPopupMenu(flags, x, y, wnd); }
 
 private:
 	bool m_owned = false;
@@ -873,6 +879,7 @@ public:
 	BOOL OnSetCursor(CWnd *, UINT, UINT) { return Default() != 0; }
 	void OnHScroll(UINT, UINT, CScrollBar *) { Default(); }
 	void OnVScroll(UINT, UINT, CScrollBar *) { Default(); }
+	void OnDrawItem(int id, LPDRAWITEMSTRUCT item);
 	void OnSysCommand(UINT, LPARAM) { Default(); }
 	BOOL OnQueryEndSession() { return TRUE; }
 	BOOL OnDeviceChange(UINT, DWORD_PTR) { return TRUE; }
@@ -894,7 +901,7 @@ protected:
 ////////////////////////////////////////////////////////////////////////////////
 // Controls
 
-class CStatic : public CWnd { public: BOOL Create(LPCTSTR text, DWORD style, const RECT &rect, CWnd *parent, UINT id = 0xFFFF) { return CWnd::Create(L"Static", text, style, rect, parent, id); } };
+class CStatic : public CWnd { public: HICON SetIcon(HICON icon); BOOL Create(LPCTSTR text, DWORD style, const RECT &rect, CWnd *parent, UINT id = 0xFFFF) { return CWnd::Create(L"Static", text, style, rect, parent, id); } };
 class CButton : public CWnd
 {
 public:
@@ -939,6 +946,8 @@ public:
 	int GetCurSel() const;
 	int SetCurSel(int index);
 	DWORD_PTR GetItemData(int index) const;
+	void *GetItemDataPtr(int index) const { return reinterpret_cast<void *>(GetItemData(index)); }
+	int SetItemDataPtr(int index, void *data) { return SetItemData(index, reinterpret_cast<DWORD_PTR>(data)); }
 	int SetItemData(int index, DWORD_PTR data);
 	void GetLBText(int index, CString &text) const;
 	int FindString(int start, LPCTSTR text) const;
@@ -1061,9 +1070,21 @@ public:
 	CEdit *GetEditControl() const;
 	BOOL SetCheck(int index, BOOL check = TRUE);
 	BOOL GetCheck(int index) const;
+	BOOL SetItemCount(int) { return TRUE; }  // Only reserves memory
+	COLORREF GetTextColor() const { return ::GetSysColor(COLOR_WINDOWTEXT); }
+	COLORREF GetBkColor() const { return ::GetSysColor(COLOR_WINDOW); }
 };
-#define ListView_EnableGroupView(hwnd, enable) (0)
-class CMFCListCtrl : public CListCtrl { public: virtual COLORREF OnGetCellTextColor(int, int) { return ::GetSysColor(COLOR_WINDOWTEXT); } virtual COLORREF OnGetCellBkColor(int, int) { return ::GetSysColor(COLOR_WINDOW); } };
+// Lists with groups. The macros of Windows return the same values.
+int ListView_EnableGroupView(HWND hwnd, BOOL enable);
+int ListView_InsertGroup(HWND hwnd, int index, const LVGROUP *group);
+void ListView_RemoveAllGroups(HWND hwnd);
+void ListView_SetGroupState(HWND hwnd, int id, UINT mask, UINT state);
+class CMFCListCtrl : public CListCtrl
+{
+public:
+	virtual COLORREF OnGetCellTextColor(int, int) { return GetTextColor(); }
+	virtual COLORREF OnGetCellBkColor(int, int) { return GetBkColor(); }
+};
 class CTreeCtrl : public CWnd
 {
 public:
@@ -1179,7 +1200,8 @@ protected:
 	UINT m_templateID = 0;
 	CWnd *m_pParentWnd = nullptr;
 };
-struct CHOOSECOLOR { HWND hwndOwner = nullptr; COLORREF rgbResult = 0; COLORREF *lpCustColors = nullptr; DWORD Flags = 0; };
+struct CHOOSECOLOR { DWORD lStructSize = 0; HWND hwndOwner = nullptr; HINSTANCE hInstance = nullptr; COLORREF rgbResult = 0; COLORREF *lpCustColors = nullptr; DWORD Flags = 0; LPARAM lCustData = 0; void *lpfnHook = nullptr; LPCTSTR lpTemplateName = nullptr; };
+BOOL ChooseColor(CHOOSECOLOR *cc);
 class CColorDialog
 {
 public:
@@ -1187,8 +1209,64 @@ public:
 	COLORREF GetColor() const { return m_cc.rgbResult; }
 	CHOOSECOLOR m_cc;
 };
-class CPropertyPage : public CDialog { public: explicit CPropertyPage(UINT id) : CDialog{id} {} virtual BOOL OnSetActive() { return TRUE; } virtual BOOL OnKillActive() { return TRUE; } virtual BOOL OnApply() { return TRUE; } void SetModified(BOOL = TRUE) {} };
-class CPropertySheet : public CWnd { public: CPropertySheet(LPCTSTR caption, CWnd *parent = nullptr, UINT page = 0); void AddPage(CPropertyPage *page); virtual BOOL OnInitDialog() { return TRUE; } virtual INT_PTR DoModal(); };
+struct CHOOSEFONT { HWND hwndOwner = nullptr; LOGFONT *lpLogFont = nullptr; DWORD Flags = 0; };
+class CFontDialog
+{
+public:
+	explicit CFontDialog(LOGFONT *initial = nullptr, DWORD flags = CF_EFFECTS | CF_SCREENFONTS);
+	virtual ~CFontDialog() = default;
+	virtual INT_PTR DoModal();
+	CString GetFaceName() const { return m_face; }
+	int GetSize() const { return m_size; }  // In tenths of points
+	BOOL IsBold() const { return m_bold; }
+	BOOL IsItalic() const { return m_italic; }
+	CHOOSEFONT m_cf;
+private:
+	LOGFONT m_lf{};
+	CString m_face;
+	int m_size = 0;
+	bool m_bold = false, m_italic = false;
+};
+
+class CPropertySheet;
+class CPropertyPage : public CDialog
+{
+public:
+	static const CRuntimeClass classCPropertyPage;
+	explicit CPropertyPage(UINT id) : CDialog{id} {}
+	virtual BOOL OnSetActive() { return TRUE; }
+	virtual BOOL OnKillActive() { return UpdateData(TRUE); }
+	virtual BOOL OnApply() { OnOK(); return TRUE; }
+	virtual void OnReset() { OnCancel(); }
+	void OnOK() override {}
+	void OnCancel() override {}
+	void SetModified(BOOL changed = TRUE);
+	UINT GetTemplateID() const { return m_templateID; }
+private:
+	friend class CPropertySheet;
+	CPropertySheet *m_sheet = nullptr;
+	bool m_changed = false;
+};
+class CPropertySheet : public CWnd
+{
+public:
+	explicit CPropertySheet(LPCTSTR caption, CWnd *parent = nullptr, UINT page = 0);
+	~CPropertySheet() override;
+	void AddPage(CPropertyPage *page);
+	virtual BOOL OnInitDialog() { return TRUE; }
+	virtual INT_PTR DoModal();
+	int GetPageCount() const { return static_cast<int>(m_pages.size()); }
+	int GetActiveIndex() const { return m_active; }
+	CPropertyPage *GetPage(int index) const { return m_pages[static_cast<size_t>(index)]; }
+	BOOL SetActivePage(int index);
+	BOOL PressButton(int button);
+	void UpdateApplyButton();
+private:
+	std::vector<CPropertyPage *> m_pages;
+	CString m_caption;
+	CWnd *m_parent;
+	int m_active;
+};
 
 ////////////////////////////////////////////////////////////////////////////////
 // Control bars

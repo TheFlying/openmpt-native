@@ -2,6 +2,7 @@
 
 #include "mfcqt.h"
 
+#include <QAbstractItemView>
 #include <QApplication>
 #include <QClipboard>
 #include <QComboBox>
@@ -316,6 +317,9 @@ bool ControlHost::PreTranslate(UINT message, WPARAM wParam, LPARAM lParam)
 			}
 			if(host->m_wnd && host->m_wnd == main)
 				return;
+			// Input for a dialog in its own window ends there (IsDialogMessage)
+			if(host->m_widget->isWindow() && host->m_className == L"#32770")
+				return;
 		}
 		if(main && main->PreTranslateMessage(&msg))
 			result = true;
@@ -410,15 +414,13 @@ LRESULT ControlHost::DefaultProc(UINT message, WPARAM wParam, LPARAM lParam)
 		if(ControlHost *parent = m_widget->isWindow() ? nullptr : Of(GetParent(Handle())))
 			return parent->Dispatch(message, wParam, lParam);
 		return 0;
+	case LVM_INSERTITEMW:
+		if(auto list = dynamic_cast<CListCtrl *>(m_wnd))
+			return list->InsertItem(reinterpret_cast<const LVITEM *>(lParam));
+		break;
 	case CB_ADDSTRING:
-		if(auto combo = qobject_cast<QComboBox *>(m_widget))
-		{
-			const QSignalBlocker blocker{combo};
-			const int current = combo->currentIndex();
-			combo->addItem(FromWide(reinterpret_cast<const TCHAR *>(lParam)));
-			combo->setCurrentIndex(current);
-			return combo->count() - 1;
-		}
+		if(qobject_cast<QComboBox *>(m_widget))
+			return static_cast<CComboBox *>(CWnd::FromHandle(Handle()))->AddString(reinterpret_cast<const TCHAR *>(lParam));
 		return CB_ERR;
 	case EM_SETLIMITTEXT:
 		if(auto edit = qobject_cast<QLineEdit *>(m_widget))
@@ -528,7 +530,7 @@ void COleDropTarget::Revoke()
 }
 COleDropTarget::~COleDropTarget() { COleDropTarget::Revoke(); }
 
-bool ControlHost::eventFilter(QObject *, QEvent *event)
+bool ControlHost::eventFilter(QObject *object, QEvent *event)
 {
 	switch(event->type())
 	{
@@ -592,6 +594,14 @@ bool ControlHost::eventFilter(QObject *, QEvent *event)
 	case QEvent::Drop:
 		if(HandleDrop(event))
 			return true;
+		break;
+	case QEvent::KeyPress:
+		// Lists would search for an item with this name instead of leaving the key to the dialog
+		if(static_cast<QKeyEvent *>(event)->key() == Qt::Key_Escape && object == m_widget && qobject_cast<QAbstractItemView *>(m_widget))
+		{
+			event->ignore();
+			return true;
+		}
 		break;
 	default:
 		break;
@@ -1706,9 +1716,12 @@ int CComboBox::InsertString(int index, LPCTSTR text)
 		return CB_ERR;
 	const QSignalBlocker blocker{box};
 	const int current = box->currentIndex(), pos = index < 0 ? box->count() : index;
+	const QString edit = box->isEditable() ? box->currentText() : QString{};
 	box->insertItem(pos, FromWide(text));
 	if(current < 0)
 		box->setCurrentIndex(-1);  // Qt selects the first item
+	if(box->isEditable())
+		box->setEditText(edit);
 	return pos;
 }
 int CComboBox::DeleteString(UINT index) { auto box = Control<QComboBox>(this); if(!box) return CB_ERR; box->removeItem(static_cast<int>(index)); return box->count(); }
@@ -1811,6 +1824,46 @@ int CListBox::GetCurSel() const { auto list = Control<QListWidget>(this); return
 int CListBox::SetCurSel(int index) { if(auto list = Control<QListWidget>(this)) { const QSignalBlocker blocker{list}; list->setCurrentRow(index); } return index; }
 DWORD_PTR CListBox::GetItemData(int index) const { auto list = Control<QListWidget>(this); return list && list->item(index) ? static_cast<DWORD_PTR>(list->item(index)->data(Qt::UserRole).toULongLong()) : 0; }
 int CListBox::SetItemData(int index, DWORD_PTR data) { if(auto list = Control<QListWidget>(this); list && list->item(index)) list->item(index)->setData(Qt::UserRole, static_cast<qulonglong>(data)); return 0; }
+void CCheckListBox::SetCheck(int index, int check)
+{
+	auto list = Control<QListWidget>(this);
+	if(!list || !list->item(index))
+		return;
+	const QSignalBlocker blocker{list};
+	list->item(index)->setCheckState(check ? Qt::Checked : Qt::Unchecked);
+}
+int CCheckListBox::GetCheck(int index) const
+{
+	auto list = Control<QListWidget>(this);
+	return list && list->item(index) && list->item(index)->checkState() == Qt::Checked;
+}
+CWnd *CSpinButtonCtrl::SetBuddy(CWnd *buddy)
+{
+	auto spin = IsWindow(m_hWnd) ? dynamic_cast<SpinWidget *>(ToWidget(m_hWnd)) : nullptr;
+	if(!spin || !buddy || !IsWindow(buddy->m_hWnd))
+		return nullptr;
+	ControlHost *old = ControlHost::Of(spin->m_buddy);
+	QWidget *widget = ToWidget(buddy->m_hWnd);
+	if(spin->m_buddy != widget || spin->geometry().left() != widget->geometry().right())
+	{
+		// Takes the right end of the field
+		QRect rect = widget->geometry();
+		spin->setGeometry(rect.right() - 16, rect.top(), 17, rect.height());
+		rect.setRight(spin->geometry().left());
+		widget->setGeometry(rect);
+	}
+	spin->m_buddy = widget;
+	return old ? CWnd::FromHandle(old->Handle()) : nullptr;
+}
+HICON CStatic::SetIcon(HICON icon)
+{
+	auto label = Control<QLabel>(this);
+	if(label)
+		label->setFrameStyle(QFrame::NoFrame);
+	if(label)
+		label->setPixmap(icon ? QPixmap::fromImage(*static_cast<const QImage *>(icon->image.get())) : QPixmap{});
+	return nullptr;
+}
 int CListBox::GetItemRect(int index, RECT *rect) const
 {
 	auto list = Control<QListWidget>(this);
@@ -1858,9 +1911,6 @@ int CSliderCtrl::SetPageSize(int size) { if(auto slider = Control<QSlider>(this)
 BOOL CToolTipCtrl::Create(CWnd *, DWORD) { return TRUE; }
 void CToolTipCtrl::Pop() { QToolTip::hideText(); }
 
-CPropertySheet::CPropertySheet(LPCTSTR, CWnd *, UINT) {}
-void CPropertySheet::AddPage(CPropertyPage *) {}
-INT_PTR CPropertySheet::DoModal() { AfxNotImplemented("Property sheets"); }
 
 ////////////////////////////////////////////////////////////////////////////////
 // Status bar

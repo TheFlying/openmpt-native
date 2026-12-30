@@ -193,7 +193,9 @@ struct MEASUREITEMSTRUCT { UINT CtlType, CtlID, itemID, itemWidth, itemHeight; U
 using LPMEASUREITEMSTRUCT = MEASUREITEMSTRUCT *;
 struct TCITEM { UINT mask; DWORD dwState, dwStateMask; LPTSTR pszText; int cchTextMax, iImage; LPARAM lParam; };
 using TC_ITEM = TCITEM;
-struct LVITEM { UINT mask; int iItem, iSubItem; UINT state, stateMask; LPTSTR pszText; int cchTextMax, iImage; LPARAM lParam; int iIndent; };
+struct LVITEM { UINT mask; int iItem, iSubItem; UINT state, stateMask; LPTSTR pszText; int cchTextMax, iImage; LPARAM lParam; int iIndent, iGroupId; };
+using LVITEMW = LVITEM;
+struct LVGROUP { UINT cbSize, mask; LPTSTR pszHeader; int cchHeader; LPTSTR pszFooter; int cchFooter, iGroupId; UINT stateMask, state, uAlign; };
 using LV_ITEM = LVITEM;
 struct NMLVDISPINFO { NMHDR hdr; LVITEM item; };
 using LV_DISPINFO = NMLVDISPINFO;
@@ -203,6 +205,7 @@ struct TVITEM { UINT mask; HTREEITEM hItem; UINT state, stateMask; LPTSTR pszTex
 struct NMTREEVIEW { NMHDR hdr; UINT action; TVITEM itemOld, itemNew; POINT ptDrag; };
 using LPNMTREEVIEW = NMTREEVIEW *;
 struct NMTVDISPINFO { NMHDR hdr; TVITEM item; };
+struct NMLISTVIEW { NMHDR hdr; int iItem, iSubItem; UINT uNewState, uOldState, uChanged; POINT ptAction; LPARAM lParam; };
 struct NMITEMACTIVATE { NMHDR hdr; int iItem, iSubItem; UINT uNewState, uOldState, uChanged; POINT ptAction; LPARAM lParam; UINT uKeyFlags; };
 struct TBBUTTON { int iBitmap, idCommand; BYTE fsState, fsStyle; DWORD_PTR dwData; INT_PTR iString; };
 struct TBBUTTONINFO { UINT cbSize; DWORD dwMask; int idCommand, iImage; BYTE fsState, fsStyle; WORD cx; DWORD_PTR lParam; LPTSTR pszText; int cchText; };
@@ -328,6 +331,10 @@ BOOL GetCursorPos(POINT *pt);
 BOOL SetCursorPos(int x, int y);
 HCURSOR SetCursor(HCURSOR cursor);
 HICON LoadIcon(HINSTANCE instance, LPCTSTR name);
+HANDLE LoadImage(HINSTANCE instance, LPCTSTR name, UINT type, int cx, int cy, UINT flags);  // Only icons of the system
+using PCWSTR = LPCWSTR;
+#define MAKEINTRESOURCEW(id) MAKEINTRESOURCE(id)
+struct TPMPARAMS { UINT cbSize; RECT rcExclude; };
 BOOL DestroyIcon(HICON icon);
 HCURSOR LoadCursor(HINSTANCE instance, LPCTSTR name);
 int ShowCursor(BOOL show);
@@ -535,6 +542,8 @@ BOOL FindNextChangeNotification(HANDLE handle);
 BOOL FindCloseChangeNotification(HANDLE handle);
 DWORD WaitForMultipleObjects(DWORD count, const HANDLE *handles, BOOL all, DWORD timeout);
 HANDLE GetCurrentThread();
+union ULARGE_INTEGER { struct { DWORD LowPart, HighPart; }; uint64_t QuadPart; };
+void GetSystemTimeAsFileTime(FILETIME *time);
 BOOL SetThreadPriority(HANDLE thread, int priority);
 
 struct SHFILEOPSTRUCT { HWND hwnd; UINT wFunc; LPCTSTR pFrom, pTo; WORD fFlags; BOOL fAnyOperationsAborted; HANDLE hNameMappings; LPCTSTR lpszProgressTitle; };
@@ -573,6 +582,7 @@ using errno_t = int;
 inline int _tcsncmp(const TCHAR *a, const TCHAR *b, size_t n) { return ::wcsncmp(a, b, n); }
 inline int _tcsicmp(const TCHAR *a, const TCHAR *b) { return ::wcscasecmp(a, b); }
 double _tcstod(const TCHAR *str, TCHAR **end);
+inline int _tstoi(const TCHAR *s) { return static_cast<int>(::wcstol(s, nullptr, 10)); }
 inline int _ttoi(const TCHAR *s) { return static_cast<int>(::wcstol(s, nullptr, 10)); }
 inline double _tstof(const TCHAR *s) { return _tcstod(s, nullptr); }
 // All uses in OpenMPT write into arrays
@@ -587,6 +597,7 @@ int _sntprintf(TCHAR *buffer, size_t size, const TCHAR *format, Args... args)
 	return ::swprintf(buffer, size, native.c_str(), args...);
 }
 inline TCHAR *_tcscpy(TCHAR *d, const TCHAR *s) { return ::wcscpy(d, s); }
+inline BOOL LPtoDP(HDC, POINT *, int) { return TRUE; }  // Dialogs do not scale
 inline HRESULT EnableThemeDialogTexture(HWND, DWORD) { return 0; }
 using LPINT = int *;
 inline TCHAR *_tcscat(TCHAR *d, const TCHAR *s) { return ::wcscat(d, s); }

@@ -138,6 +138,7 @@ public:
 };
 ControlHost *CreateNativeControl(const DialogControl &control, QWidget *parent);  // Position and size are left to the caller
 QFont DialogFont();
+QSize DialogSize(const DialogTemplate &tmpl);
 
 // panels.cpp
 LRESULT NotifyControl(ControlHost *host, NMHDR &header, int code);  // Sends WM_NOTIFY to the parent

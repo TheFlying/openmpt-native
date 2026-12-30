@@ -8,6 +8,9 @@
 #include <QFontDatabase>
 #include <QGroupBox>
 #include <QHeaderView>
+#include <QPainter>
+#include <QProxyStyle>
+#include <QStyleOption>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
@@ -48,6 +51,7 @@ const DialogTemplate *FindDialogTemplate(const char *name)
 // Qt applies the display scaling factor on top.
 static int UnitsX(int x) { return qRound(x * 6 / 4.0); }
 static int UnitsY(int y) { return qRound(y * 13 / 8.0); }
+QSize DialogSize(const DialogTemplate &tmpl) { return {UnitsX(tmpl.w), UnitsY(tmpl.h)}; }
 
 QFont DialogFont()
 {
@@ -269,6 +273,8 @@ ControlHost *CreateNativeControl(const DialogControl &c, QWidget *parent)
 	if(!dynamic_cast<NativeDialog *>(parent))
 		font.setPixelSize(12);  // Controls outside of dialogs
 	widget->setFont(font);
+	if(auto combo = qobject_cast<QComboBox *>(widget); combo && combo->isEditable())
+		combo->lineEdit()->setFont(font);
 	widget->setVisible(c.style & 0x10000000);
 	widget->setEnabled(!(c.style & 0x08000000));
 	auto host = new ControlHost{widget, c.id, c.style, QString::fromLatin1(c.windowClass).toStdWString()};
@@ -282,6 +288,7 @@ ControlHost *CreateNativeControl(const DialogControl &c, QWidget *parent)
 	if(auto list = qobject_cast<QListWidget *>(widget))
 	{
 		QObject::connect(list, &QListWidget::itemSelectionChanged, host, [host] { host->NotifyParent(LBN_SELCHANGE); });
+		QObject::connect(list, &QListWidget::itemChanged, host, [host] { host->NotifyParent(CLBN_CHKCHANGE); });
 		QObject::connect(list, &QListWidget::itemDoubleClicked, host, [host] { host->NotifyParent(LBN_DBLCLK); });
 	}
 	if(auto slider = qobject_cast<QSlider *>(widget))
@@ -390,6 +397,71 @@ void NativeDialog::reject()
 
 ////////////////////////////////////////////////////////////////////////////////
 
+namespace
+{
+// Boxes and circles as Windows draws them. The ones of Fusion can hardly be seen on a dark window.
+class WindowsLook : public QProxyStyle
+{
+public:
+	WindowsLook()
+		: QProxyStyle{"Fusion"}
+	{
+	}
+	void drawPrimitive(PrimitiveElement element, const QStyleOption *option, QPainter *painter, const QWidget *widget) const override
+	{
+		const bool circle = element == PE_IndicatorRadioButton;
+		if(!circle && element != PE_IndicatorCheckBox && element != PE_IndicatorItemViewItemCheck)
+			return QProxyStyle::drawPrimitive(element, option, painter, widget);
+
+		const QPalette &palette = option->palette;
+		const bool dark = palette.color(QPalette::Window).lightness() < 128, enabled = option->state & State_Enabled;
+		const QColor ink = !enabled ? palette.color(QPalette::Disabled, QPalette::Text) : dark ? QColor{0xF0, 0xF0, 0xF0} : QColor{0x33, 0x33, 0x33};
+		const QColor edge = (option->state & State_MouseOver) && enabled ? QColor{0x00, 0x78, 0xD7} : dark && enabled ? QColor{0xA0, 0xA0, 0xA0} : ink;
+		const qreal size = std::min({option->rect.width(), option->rect.height(), 13}) - 1;
+		QRectF rect{0, 0, size, size};
+		rect.moveCenter(QRectF{option->rect}.center());
+		rect.moveTopLeft({std::floor(rect.x()) + 0.5, std::floor(rect.y()) + 0.5});
+		painter->save();
+		painter->setRenderHint(QPainter::Antialiasing, circle);
+		painter->setPen(edge);
+		painter->setBrush((option->state & State_Sunken) ? palette.color(QPalette::Window) : palette.color(QPalette::Active, QPalette::Base));
+		if(circle)
+		{
+			painter->drawEllipse(rect);
+			if(option->state & State_On)
+			{
+				painter->setPen(Qt::NoPen);
+				painter->setBrush(ink);
+				painter->drawEllipse(rect.center(), 3.0, 3.0);
+			}
+		} else
+		{
+			painter->drawRect(rect);
+			painter->setRenderHint(QPainter::Antialiasing);
+			if(option->state & State_On)
+			{
+				painter->setPen(QPen{ink, 1.6});
+				painter->setBrush(Qt::NoBrush);
+				const QPointF tick[] = {rect.topLeft() + QPointF{2.5, 6}, rect.topLeft() + QPointF{5, 8.5}, rect.topLeft() + QPointF{9.8, 3.3}};
+				painter->drawPolyline(tick, 3);
+			} else if(option->state & State_NoChange)
+			{
+				painter->fillRect(rect.adjusted(3, 3, -3, -3), ink);
+			}
+		}
+		painter->restore();
+	}
+	int pixelMetric(PixelMetric metric, const QStyleOption *option, const QWidget *widget) const override
+	{
+		switch(metric)
+		{
+		case PM_IndicatorWidth: case PM_IndicatorHeight: case PM_ExclusiveIndicatorWidth: case PM_ExclusiveIndicatorHeight: return 13;
+		default: return QProxyStyle::pixelMetric(metric, option, widget);
+		}
+	}
+};
+}  // namespace
+
 void ApplyWindowsLook(bool dark)
 {
 	struct Colors { const char *window, *text, *field, *disabled, *frame, *group, *button, *buttonFrame, *hover; };
@@ -397,7 +469,7 @@ void ApplyWindowsLook(bool dark)
 	static constexpr Colors night{"#202020", "#f0f0f0", "#2b2b2b", "#8a8a8a", "#6a6a6a", "#454545", "#333333", "#5a5a5a", "#3c4a57"};
 	const Colors &c = dark ? night : light;
 
-	QApplication::setStyle("Fusion");
+	QApplication::setStyle(new WindowsLook);
 	QPalette p;
 	p.setColor(QPalette::Window, QColor{c.window});
 	p.setColor(QPalette::WindowText, QColor{c.text});
@@ -416,6 +488,7 @@ void ApplyWindowsLook(bool dark)
 	QString css = QStringLiteral(R"(
 		QLineEdit, QPlainTextEdit, QListWidget, QTreeWidget { background: @field; color: @text; border: 1px solid @frame; border-radius: 0; }
 		QLineEdit { padding: 0 1px; }
+		QHeaderView { font: 11px "@font"; }
 		QLineEdit:focus { border-color: #0078d7; }
 		QLineEdit:read-only, QLineEdit:disabled { background: @window; }
 		QPushButton { background: @button; color: @text; border: 1px solid @buttonframe; border-radius: 0; padding: 0; }
@@ -425,6 +498,7 @@ void ApplyWindowsLook(bool dark)
 		QGroupBox { border: 1px solid @group; margin-top: 6px; }
 		QGroupBox::title { subcontrol-origin: margin; left: 7px; padding: 0 2px; background: @window; }
 	)");
+	css.replace("@font", DialogFont().family());
 	css.replace("@window", c.window).replace("@text", c.text).replace("@field", c.field).replace("@frame", c.frame);
 	css.replace("@group", c.group).replace("@buttonframe", c.buttonFrame).replace("@button", c.button);
 	css.replace("@hover", c.hover).replace("@disabled", c.disabled);

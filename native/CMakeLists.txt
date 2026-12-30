@@ -37,7 +37,7 @@ file(GLOB ENGINE ${ROOT}/common/*.cpp ${ROOT}/soundlib/*.cpp ${ROOT}/soundlib/pl
 	${ROOT}/include/pitch-detection/src/*.cpp)
 
 # User interface, original
-set(TRACKER Mpdlgs.cpp Mod2wave.cpp OPLInstrDlg.cpp PlugNotFoundDlg.cpp CloseMainDialog.cpp Autotune.cpp CleanupSong.cpp MoveFXSlotDialog.cpp SampleGenerator.cpp SampleTrimmer.cpp ScaleEnvPointsDlg.cpp tuningRatioMapWnd.cpp
+set(TRACKER ColourEdit.cpp KeyConfigDlg.cpp Mpdlgs.cpp Mod2wave.cpp OPLInstrDlg.cpp PlugNotFoundDlg.cpp CloseMainDialog.cpp Autotune.cpp CleanupSong.cpp MoveFXSlotDialog.cpp SampleGenerator.cpp SampleTrimmer.cpp ScaleEnvPointsDlg.cpp tuningRatioMapWnd.cpp
 	view_com.cpp VSTEditor.cpp SampleEditorDialogs.cpp SampleConfigDlg.cpp MIDIMacroDialog.cpp Ctrl_com.cpp Ctrl_gen.cpp Ctrl_ins.cpp Ctrl_pat.cpp Ctrl_smp.cpp ColorPickerButton.cpp View_gen.cpp
 	AppendModule.cpp CDecimalSupport.cpp CImageListEx.cpp CommandSet.cpp DialogBase.cpp Draw_pat.cpp EffectInfo.cpp Globals.cpp HighDPISupport.cpp Image.cpp InputHandler.cpp
 	PatternClipboard.cpp
@@ -46,11 +46,11 @@ set(TRACKER Mpdlgs.cpp Mod2wave.cpp OPLInstrDlg.cpp PlugNotFoundDlg.cpp CloseMai
 	StreamEncoderSettings.cpp Undo.cpp View_pat.cpp VstPresets.cpp)
 list(TRANSFORM TRACKER PREPEND ${ROOT}/mptrack/)
 
-set(NATIVE mfc/gdiqt.cpp mfc/lists.cpp mfc/mfcqt.cpp mfc/NativeDialog.cpp mfc/panels.cpp mfc/trackercompat.cpp mfc/tree.cpp mfc/win32qt.cpp)
+set(NATIVE mfc/gdiqt.cpp mfc/lists.cpp mfc/mfcqt.cpp mfc/NativeDialog.cpp mfc/panels.cpp mfc/sheet.cpp mfc/trackercompat.cpp mfc/tree.cpp mfc/win32qt.cpp)
 
 add_library(engine STATIC ${ENGINE})
 add_library(tracker OBJECT ${TRACKER} ${ADAPTED_SOURCES})
-add_executable(openmpt-native $<TARGET_OBJECTS:tracker> ${RESOURCES} ${NATIVE} app/main.cpp app/AppNative.cpp app/NotPorted.cpp app/BarTest.cpp app/PanelTest.cpp app/PatternTest.cpp)
+add_executable(openmpt-native $<TARGET_OBJECTS:tracker> ${RESOURCES} ${NATIVE} app/main.cpp app/AppNative.cpp app/NotPorted.cpp app/BarTest.cpp app/PanelTest.cpp app/PatternTest.cpp app/SettingsTest.cpp)
 target_link_libraries(openmpt-native PRIVATE engine Qt6::Widgets Qt6::Test)
 
 foreach(target engine tracker openmpt-native)
@@ -58,7 +58,7 @@ foreach(target engine tracker openmpt-native)
 	target_compile_definitions(${target} PRIVATE MODPLUG_TRACKER MPT_WITH_MFC MPT_WITH_ZLIB MPT_WITH_MPG123 MPT_WITH_OGG MPT_WITH_VORBIS MPT_WITH_VORBISFILE
 		MPT_WITH_PULSEAUDIO MPT_WITH_PULSEAUDIOSIMPLE)
 	target_include_directories(${target} PRIVATE ${ADAPTED} mfc ${ROOT} ${ROOT}/src ${ROOT}/common ${ROOT}/soundlib ${ROOT}/mptrack ${ROOT}/include ${ROOT}/include/SignalsmithStretch ${ROOT}/include/pitch-detection/include)
-	target_compile_options(${target} PRIVATE -Wno-changes-meaning -fno-strict-aliasing)
+	target_compile_options(${target} PRIVATE -Wno-changes-meaning -fno-strict-aliasing -fno-delete-null-pointer-checks)  # MFC allows GetSafeHwnd() without a window
 	target_link_libraries(${target} PRIVATE PkgConfig::CODECS PkgConfig::PULSE PkgConfig::TBB)
 endforeach()
 target_precompile_headers(engine PRIVATE mfc/stdafx.h)
@@ -74,8 +74,9 @@ add_test(NAME patterns COMMAND openmpt-native --patterntest ${SONG})
 add_test(NAME panel_samples COMMAND openmpt-native --paneltest ${SONG})
 add_test(NAME panel_instruments COMMAND openmpt-native --paneltest ${ROOT}/test/test.xm)
 add_test(NAME bars COMMAND openmpt-native --bartest ${SONG})
-set_tests_properties(dialog patterns panel_samples panel_instruments bars PROPERTIES FIXTURES_REQUIRED song
+add_test(NAME settings COMMAND openmpt-native --settingstest ${SONG})
+set_tests_properties(dialog patterns panel_samples panel_instruments bars settings PROPERTIES FIXTURES_REQUIRED song
 	ENVIRONMENT "QT_QPA_PLATFORM=offscreen;PULSE_SERVER=none:;XDG_CONFIG_HOME=${CMAKE_CURRENT_BINARY_DIR}/testconfig;XDG_DATA_HOME=${CMAKE_CURRENT_BINARY_DIR}/testconfig")
 set_tests_properties(song PROPERTIES FIXTURES_SETUP song)
 set_tests_properties(dialog PROPERTIES RESOURCE_LOCK config)
-set_tests_properties(patterns panel_samples panel_instruments bars PROPERTIES RESOURCE_LOCK config)
+set_tests_properties(patterns panel_samples panel_instruments bars settings PROPERTIES RESOURCE_LOCK config)

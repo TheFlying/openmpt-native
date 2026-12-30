@@ -110,6 +110,38 @@ SUBSTITUTIONS = {
 
 """),
     ],
+    # The update check only offers versions for Windows
+    "common/BuildSettings.h": [("#define MPT_ENABLE_UPDATE\n", "")],
+    "mptrack/GeneralConfigDlg.cpp": [
+        ("mpt::RawPathString fileW = file.AsNative();", "std::wstring fileW = file.ToWide();"),
+        ("fileW = fileW.substr(basePath.Length());", "fileW = fileW.substr(basePath.ToWide().size());"),
+        ("m_defaultTemplate.SetWindowText(file.AsNative().c_str());", "m_defaultTemplate.SetWindowText(file.ToWide().c_str());"),
+        ('defaultFile.AsNative().find_first_of(_T("/\\\\")) == mpt::RawPathString::npos', 'defaultFile.ToWide().find_first_of(L"/") == std::wstring::npos'),
+        ("m_defaultTemplate.SetWindowText(defaultFile.AsNative().c_str());", "m_defaultTemplate.SetWindowText(defaultFile.ToWide().c_str());"),
+    ],
+    "mptrack/PathConfigDlg.cpp": [
+        ("GetDefaultDir().AsNative().c_str()", "GetDefaultDir().ToWide().c_str()"),
+        ("dlg.GetDirectory().AsNative().c_str()", "dlg.GetDirectory().ToWide().c_str()"),
+    ],
+    "mptrack/AdvancedConfigDlg.cpp": [
+        # Never compiled upstream since the type of the map has changed
+        ("->second.IsDefault();", "->second.value().IsDefault();"),
+    ],
+    # Colour schemes only have the colours that differ from the original (light) ones
+    "mptrack/ColorConfigDlg.cpp": [
+        ("static constexpr struct ColorDescriptions\n", "void GetClassicColourScheme(std::array<COLORREF, MAX_MODCOLORS> &colours);  // native/app/AppNative.cpp\n\nstatic constexpr struct ColorDescriptions\n"),
+        ("	if(scheme != nullptr)\n	{\n", "	if(scheme != nullptr)\n	{\n		GetClassicColourScheme(CustomColors);\n"),
+        ("	TrackerSettings::GetDefaultColourScheme(CustomColors);\n	{\n", "	GetClassicColourScheme(CustomColors);\n	{\n"),
+    ],
+    "mptrack/dlg_misc.cpp": [
+        ("bank.GetFileName().AsNative() + _T(", "bank.GetFileName().ToWide() + _T("),
+    ],
+    "mptrack/AutoSaver.cpp": [
+        ("mpt::winstring path = fileName.AsNative() + _T('\\0');", "mpt::winstring path = fileName.ToWide() + _T('\\0');"),
+        ("std::filesystem::create_directories(mpt::support_long_path(path.AsNative()), ec);", "std::filesystem::create_directories(path.AsNative().c_str(), ec);"),
+        # Two songs whose names only differ in upper and lower case have separate files on Linux
+        ("		foundfiles.push_back(std::move(fileName));\n", "		if(fileName.GetFilename().ToWide().starts_with(GetBaseName(modDoc).ToWide() + L\".AutoSave.\"))\n			foundfiles.push_back(std::move(fileName));\n"),
+    ],
     "mptrack/FolderScanner.cpp": [
         ('_tcscmp(m_wfd.cFileName, _T("..")) && _tcscmp(m_wfd.cFileName, _T("."))', 'strcmp(m_wfd.cFileName, "..") && strcmp(m_wfd.cFileName, ".")'),
     ],
@@ -128,7 +160,7 @@ def main():
             if text.count(old) != 1:
                 sys.exit(f"{name}: expected exactly one occurrence of {old!r}, found {text.count(old)}")
             text = text.replace(old, new)
-        target = out / name.removeprefix("src/")
+        target = out / name.removeprefix("src/").removeprefix("common/")
         text = f'#line 1 "{root / name}"\n{text}'
         if not target.exists() or target.read_text(encoding="utf-8") != text:
             target.parent.mkdir(parents=True, exist_ok=True)

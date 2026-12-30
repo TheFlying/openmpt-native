@@ -15,6 +15,7 @@
 #include <QHash>
 #include <QIcon>
 #include <QKeyEvent>
+#include <QLineEdit>
 #include <QLocale>
 #include <QMainWindow>
 #include <QMdiArea>
@@ -404,6 +405,27 @@ int MapWindowPoints(HWND from, HWND to, POINT *points, UINT count)
 	return 0;
 }
 
+// Fields whose class chooses their colours
+static void ApplyControlColors(ControlHost *host)
+{
+	auto edit = host && host->m_wnd ? qobject_cast<QLineEdit *>(host->m_widget) : nullptr;
+	if(!edit)
+		return;
+	QImage nothing{1, 1, QImage::Format_ARGB32};
+	DeviceContext context;
+	context.target = &nothing;
+	CDC dc;
+	dc.Attach(&context);
+	LRESULT brush = 0;
+	const bool found = host->m_wnd->FindHandler(AFX_MSGMAP_ENTRY::Message, WM_CTLCOLOR_REFLECT, 0, 0, reinterpret_cast<WPARAM>(&dc), 0, brush, true);
+	dc.Detach();
+	if(!found || !brush)
+		return;
+	const auto name = [](COLORREF c) { return QColor{GetRValue(c), GetGValue(c), GetBValue(c)}.name(); };
+	const QString style = QStringLiteral("QLineEdit { color: %1; background: %2; }").arg(name(context.s.text), name(context.s.background));
+	if(edit->styleSheet() != style)
+		edit->setStyleSheet(style);
+}
 BOOL InvalidateRect(HWND hwnd, const RECT *rect, BOOL erase)
 {
 	QWidget *w = Widget(hwnd);
@@ -412,7 +434,10 @@ BOOL InvalidateRect(HWND hwnd, const RECT *rect, BOOL erase)
 		custom->m_erase |= (erase != FALSE);
 		custom->InvalidateArea(rect ? QRect{rect->left, rect->top, rect->right - rect->left, rect->bottom - rect->top} : custom->viewport()->rect());
 	} else if(w)
+	{
+		ApplyControlColors(ControlHost::Of(w));
 		w->update();
+	}
 	return w != nullptr;
 }
 BOOL UpdateWindow(HWND hwnd)
@@ -924,6 +949,14 @@ HICON LoadIcon(HINSTANCE, LPCTSTR name)
 	auto icon = new IconObject;
 	icon->stock = true;
 	icon->image = std::make_shared<QImage>(LoadPicture(static_cast<int>(reinterpret_cast<uintptr_t>(name)), "ICON"));
+	return icon;
+}
+HANDLE LoadImage(HINSTANCE, LPCTSTR name, UINT, int cx, int cy, UINT)
+{
+	const auto id = reinterpret_cast<uintptr_t>(name);
+	const auto type = id == reinterpret_cast<uintptr_t>(IDI_EXCLAMATION) ? QStyle::SP_MessageBoxWarning : id == reinterpret_cast<uintptr_t>(IDI_HAND) ? QStyle::SP_MessageBoxCritical : QStyle::SP_MessageBoxInformation;
+	auto icon = new IconObject;
+	icon->image = std::make_shared<QImage>(QApplication::style()->standardIcon(type).pixmap(cx, cy).toImage().convertToFormat(QImage::Format_ARGB32_Premultiplied));
 	return icon;
 }
 BOOL DestroyIcon(HICON icon)
@@ -1712,6 +1745,11 @@ DWORD WaitForMultipleObjects(DWORD count, const HANDLE *handles, BOOL, DWORD tim
 	}
 	return 0xFFFFFFFF;
 }
+void GetSystemTimeAsFileTime(FILETIME *time)
+{
+	const uint64_t t = static_cast<uint64_t>(QDateTime::currentMSecsSinceEpoch() + 11644473600000ll) * 10000;
+	*time = {static_cast<DWORD>(t), static_cast<DWORD>(t >> 32)};
+}
 HANDLE GetCurrentThread() { return nullptr; }
 BOOL SetThreadPriority(HANDLE, int priority) { return priority >= 0 || !::setpriority(PRIO_PROCESS, static_cast<id_t>(::gettid()), 10); }  // Only used by the current thread
 
@@ -1732,14 +1770,16 @@ int SHFileOperation(SHFILEOPSTRUCT *operation)
 	const QString path = FromWide(operation->pFrom);
 	const bool trash = operation->fFlags & FOF_ALLOWUNDO;
 	const QString question = (trash ? QStringLiteral("Do you want to move this file to the trash?\n%1") : QStringLiteral("Do you want to permanently delete this file?\n%1")).arg(path);
-	if(MessageBox(operation->hwnd, question.toStdWString().c_str(), L"OpenMPT", MB_YESNO | MB_ICONQUESTION) != IDYES)
+	const bool ask = (operation->fFlags & FOF_NO_UI) != FOF_NO_UI;
+	if(ask && MessageBox(operation->hwnd, question.toStdWString().c_str(), L"OpenMPT", MB_YESNO | MB_ICONQUESTION) != IDYES)
 	{
 		operation->fAnyOperationsAborted = TRUE;
 		return 0;
 	}
 	if(trash ? QFile::moveToTrash(path) : QFile::remove(path))
 		return 0;
-	MessageBox(operation->hwnd, (trash ? L"The file could not be moved to the trash." : L"The file could not be deleted."), L"OpenMPT", MB_OK | MB_ICONERROR);
+	if(ask)
+		MessageBox(operation->hwnd, (trash ? L"The file could not be moved to the trash." : L"The file could not be deleted."), L"OpenMPT", MB_OK | MB_ICONERROR);
 	return 1;
 }
 std::vector<std::wstring> GetMountedFolders()
@@ -1776,7 +1816,7 @@ HANDLE FindFirstFile(const char *pattern, WIN32_FIND_DATA *data)
 	const QFileInfo info{NativePath(pattern)};
 	const QDir dir = info.absoluteDir();
 	const bool everything = info.fileName() == "*.*" || info.fileName() == "*";
-	auto search = new Search{dir.entryInfoList({everything ? QStringLiteral("*") : info.fileName()}, QDir::AllEntries | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot)};
+	auto search = new Search{dir.entryInfoList({everything ? QStringLiteral("*") : info.fileName().replace('[', "[[]")}, QDir::AllEntries | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot)};
 	if(everything && !dir.isRoot())
 		search->files.prepend(QFileInfo{dir, ".."});
 	if(FindNextFile(search, data))

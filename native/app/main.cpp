@@ -68,7 +68,7 @@ static int SelfTest(CSoundFile &sndFile, SAMPLEINDEX smp, CPSRatioCalc &dlg)
 	return ok ? 0 : 1;
 }
 
-static bool g_dark = false;
+bool g_dark = false;
 bool NativeDarkMode() { return g_dark; }
 
 
@@ -148,7 +148,8 @@ int main(int argc, char **argv)
 				"  --patterntest <module>  Operate the pattern editor and check what it shows\n"
 				"  --paneltest <module>    Operate the tabs above the lower half of the window\n"
 				"  --bartest <module>      Operate the tool bar and the tree\n"
-				"  --pictures <folder>     Save pictures during --paneltest and --bartest\n"
+				"  --settingstest <module> Operate the settings window\n"
+				"  --pictures <folder>     Save pictures during --paneltest, --bartest and --settingstest\n"
 				"  --playtest <module>     Play the module for a few seconds (audible)\n", argv[0]);
 			return 0;
 		} else if(arg == "--dark")
@@ -161,6 +162,8 @@ int main(int argc, char **argv)
 			test = PanelTest;
 		else if(arg == "--bartest")
 			test = BarTest;
+		else if(arg == "--settingstest")
+			test = SettingsTest;
 		else if(arg == "--pictures" && i + 1 < argc)
 			g_pictureFolder = QFile::decodeName(absolute(argv[++i]));
 		else if(arg == "--playtest")

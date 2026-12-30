@@ -6,7 +6,6 @@
 #include "mfcqt.h"
 
 #include "AboutDialog.h"
-#include "AutoSaver.h"
 #include "ChannelManagerDlg.h"
 #include "dlg_misc.h"
 #include "ExceptionHandler.h"
@@ -17,8 +16,8 @@
 #include "MPTrackWine.h"
 #include "Mptrack.h"
 #include "ResizableDialog.h"
+#include "TrackerSettings.h"
 #include "TuningDialog.h"
-#include "UpdateCheck.h"
 #include "WineSoundDeviceStub.h"
 #include "../soundlib/mod_specifications.h"
 
@@ -74,13 +73,16 @@ void IPCWindow::UpdateLastUsed() {}
 bool IPCWindow::SendToIPC(const std::vector<mpt::PathString> &, bool) { return false; }
 
 // Not ported yet
-CAutoSaver::CAutoSaver() {}
-bool CAutoSaver::IsEnabled() const { return false; }
-bool CAutoSaver::DoSave() { return true; }
-
 CAboutDlg *CAboutDlg::instance = nullptr;
 CChannelManagerDlg *CChannelManagerDlg::sharedInstance_ = nullptr;
-void MsgBoxHidable(enMsgBoxHidableMessage) {}
+
+extern bool g_dark;
+void GetClassicColourScheme(std::array<COLORREF, MAX_MODCOLORS> &colours)
+{
+	const bool dark = std::exchange(g_dark, false);
+	TrackerSettings::GetDefaultColourScheme(colours);
+	g_dark = dark;
+}
 
 // Not needed on Linux
 void WineIntegration::Initialize() {}
@@ -101,12 +103,6 @@ void MidiDeviceManager::UpdateSyncPoint(int64, uint64, double, uint32) {}
 std::unique_ptr<MidiInputHandle> MidiDeviceManager::OpenInput(MidiPortID, IMidiInputCallback *) { return nullptr; }
 MidiInputHandle::~MidiInputHandle() {}
 
-// Updates of the Windows version are of no use here
-bool CUpdateCheck::IsSuitableUpdateMoment() { return false; }
-void CUpdateCheck::WaitForUpdateCheckFinished() {}
-mpt::ustring CUpdateCheck::GetDefaultAPIURL() { return {}; }
-std::vector<mpt::ustring> CUpdateCheck::GetDefaultUpdateSigningKeysRootAnchors() { return {}; }
-
 // Not ported yet: moving the controls when the size changes. The dialogs keep their original size.
 BEGIN_MESSAGE_MAP(ResizableDialog, DialogBase)
 END_MESSAGE_MAP()
@@ -117,24 +113,6 @@ ResizableDialog::ResizableDialog(UINT id, CWnd *parent)
 BOOL ResizableDialog::OnInitDialog() { return DialogBase::OnInitDialog(); }
 void ResizableDialog::PostNcDestroy() { DialogBase::PostNcDestroy(); }
 void ResizableDialog::ResizeDynamicLayout() {}
-
-void AppendNotesToControl(CComboBox &combobox, ModCommand::NOTE noteStart, ModCommand::NOTE noteEnd)
-{
-	for(ModCommand::NOTE note = noteStart; note <= std::min(ModCommand::NOTE(NOTE_MAX), noteEnd); note++)
-		combobox.SetItemData(combobox.AddString(mpt::ToCString(CSoundFile::GetNoteName(note, CSoundFile::GetDefaultNoteNames()))), note);
-}
-void AppendNotesToControlEx(CComboBox &combobox, const CSoundFile &sndFile, INSTRUMENTINDEX instr, ModCommand::NOTE noteStart, ModCommand::NOTE noteEnd)
-{
-	const CModSpecifications &specs = sndFile.GetModSpecifications();
-	const bool addSpecial = noteStart == noteEnd;
-	for(ModCommand::NOTE note = addSpecial ? specs.noteMin : noteStart; note <= (addSpecial ? specs.noteMax : noteEnd); note++)
-		combobox.SetItemData(combobox.AddString(mpt::ToCString(sndFile.GetNoteName(note, instr))), note);
-	for(int note = NOTE_MIN_SPECIAL; addSpecial && note <= NOTE_MAX_SPECIAL; note++)
-	{
-		if(specs.HasNote(static_cast<ModCommand::NOTE>(note)))
-			combobox.SetItemData(combobox.AddString(szSpecialNoteNamesMPT[note - NOTE_MIN_SPECIAL]), static_cast<DWORD_PTR>(note));
-	}
-}
 
 ////////////////////////////////////////////////////////////////////////////////
 // File dialogs of the desktop
