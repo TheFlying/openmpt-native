@@ -232,6 +232,21 @@ BOOL ShowWindow(HWND hwnd, int cmd)
 	return wasVisible;
 }
 
+BOOL EnumChildWindows(HWND parent, BOOL (*proc)(HWND, LPARAM), LPARAM param)
+{
+	ControlHost *host = ControlHost::Of(parent);
+	if(!host)
+		return FALSE;
+	for(ControlHost *child : host->Children())
+	{
+		const HWND hwnd = child->Handle();
+		if(!proc(hwnd, param))
+			return FALSE;
+		if(IsWindow(hwnd) && !EnumChildWindows(hwnd, proc, param))
+			return FALSE;
+	}
+	return TRUE;
+}
 BOOL EnableWindow(HWND hwnd, BOOL enable)
 {
 	QWidget *w = Widget(hwnd);
@@ -273,6 +288,8 @@ BOOL SetWindowPos(HWND hwnd, HWND after, int x, int y, int cx, int cy, UINT flag
 		r.moveTo(x, y);
 	if((flags & (SWP_NOSIZE | SWP_NOMOVE)) != (SWP_NOSIZE | SWP_NOMOVE))
 		w->setGeometry(r);
+	if(auto own = dynamic_cast<MfcWidget *>(w); own && (flags & SWP_FRAMECHANGED))
+		own->UpdateFrame();
 	if(!(flags & SWP_NOZORDER))
 	{
 		if(after == HWND_BOTTOM)
@@ -723,7 +740,9 @@ protected:
 		const auto isModifier = [](UINT k) { return (k >= VK_LSHIFT && k <= VK_RMENU) || k == VK_SHIFT || k == VK_CONTROL || k == VK_MENU || k == VK_LWIN || k == VK_RWIN; };
 		if(!isModifier(vk) && key.spontaneous())
 			SyncModifiers(key.modifiers());  // They may have been pressed or released while another program had the focus
-		const bool wasDown = g_keys[vk] & 0x80;
+		// Qt announces a key press with a ShortcutOverride, which must not make the press itself look like a repetition
+		const bool wasDown = (type == QEvent::KeyPress && m_done) ? m_wasDown : g_keys[vk] & 0x80;
+		m_wasDown = wasDown;
 		if(type != QEvent::KeyPress || !m_done)
 			SetKey(vk, down);
 		const UINT realScan = scan ? scan : VKToScan(vk);
@@ -753,14 +772,14 @@ protected:
 		if(down && alive && !system && !(key.modifiers() & Qt::ControlModifier))
 		{
 			for(const char32_t c : key.text().toStdU32String())
-				if(alive)
+				if(alive && !host->PreTranslate(WM_CHAR, c, lParam) && alive)
 					host->DispatchEvent(WM_CHAR, c, lParam);
 		}
 		return true;
 	}
 
 private:
-	bool m_done = false, m_consumed = false;
+	bool m_done = false, m_consumed = false, m_wasDown = false;
 };
 }  // namespace
 
@@ -919,6 +938,16 @@ BOOL DestroyMenu(HMENU menu)
 	if(menu->wrapper)
 		menu->wrapper->m_hMenu = nullptr;
 	delete menu;
+	return TRUE;
+}
+BOOL SetMenuDefaultItem(HMENU menu, UINT item, UINT byPosition)
+{
+	const int index = menu ? menu->Find(item, byPosition ? MF_BYPOSITION : MF_BYCOMMAND) : -1;
+	if(index < 0)
+		return FALSE;
+	for(size_t i = 0; i < menu->items.size(); i++)
+		menu->items[i].isDefault = (i == static_cast<size_t>(index));
+	menu->Changed();
 	return TRUE;
 }
 BOOL AppendMenu(HMENU menu, UINT flags, UINT_PTR id, LPCTSTR text)
@@ -1083,6 +1112,12 @@ static void FillMenu(QMenu *target, HMENU menu, HWND hwnd, const std::function<v
 			continue;
 		}
 		QAction *action = target->addAction(text);
+		if(item.isDefault)
+		{
+			QFont font = target->font();
+			font.setBold(true);
+			action->setFont(font);
+		}
 		action->setEnabled(!(item.flags & (MF_GRAYED | MF_DISABLED)));
 		action->setCheckable(item.flags & MF_CHECKED);
 		action->setChecked(item.flags & MF_CHECKED);
@@ -1208,7 +1243,7 @@ SIZE_T GlobalSize(HGLOBAL mem) { return mem ? static_cast<Block *>(mem)->data.si
 
 static std::vector<HGLOBAL> g_clipboardBlocks;
 static std::unique_ptr<QMimeData> g_clipboardNew;
-static std::map<UINT, QString> g_clipboardFormats;
+static std::map<UINT, QString> g_clipboardFormats{{CF_WAVE, "audio/x-wav"}};
 
 UINT RegisterClipboardFormat(LPCTSTR name)
 {

@@ -17,8 +17,6 @@
 #include <QRadioButton>
 #include <QScrollBar>
 #include <QSlider>
-#include <QTabBar>
-#include <QToolBar>
 #include <QToolButton>
 #include <QTreeWidget>
 #include <QVBoxLayout>
@@ -76,6 +74,8 @@ static QWidget *CreateButton(const DialogControl &c, const QString &text, QWidge
 	{
 	case 7:
 		return new QGroupBox{text, parent};
+	case BS_OWNERDRAW:
+		return CreateOwnerDrawButton(parent);
 	case 2: case 3: case 5: case 6:
 	case 4: case 9:
 	{
@@ -102,16 +102,26 @@ static QWidget *CreateButton(const DialogControl &c, const QString &text, QWidge
 
 static QWidget *CreateStatic(const DialogControl &c, const QString &text, QWidget *parent)
 {
-	auto label = new QLabel{parent};
 	const int type = c.style & 0x1F;
+	if(type >= SS_BLACKRECT && type <= SS_WHITEFRAME)
+	{
+		// Rectangles are place holders that are drawn by the application
+		auto area = new MfcWidget{parent};
+		if(type > SS_WHITERECT)
+			area->setFrameStyle(QFrame::Box | QFrame::Plain);
+		else if(type == SS_GRAYRECT || (c.style & SS_SUNKEN))
+			area->setFrameStyle(QFrame::Panel | QFrame::Sunken);
+		return area;
+	}
+	auto label = new QLabel{parent};
 	if(type >= 0x10 && type <= 0x12)
 	{
 		label->setFrameStyle((type == 0x10 ? QFrame::HLine : type == 0x11 ? QFrame::VLine : QFrame::Box) | QFrame::Sunken);
 		return label;
 	}
-	if(type >= 3 && type <= 9)
+	if(type == 3)
 	{
-		// Icons and filled rectangles are drawn by the application
+		// Icons are drawn by the application
 		label->setFrameStyle(QFrame::Box | QFrame::Plain);
 		return label;
 	}
@@ -153,12 +163,23 @@ static QWidget *CreateWidget(const DialogControl &c, QWidget *parent)
 		return combo;
 	}
 	if(Is(c, "ListBox"))
-		return new QListWidget{parent};
+	{
+		auto list = new QListWidget{parent};
+		if(c.style & 0x808)  // LBS_MULTIPLESEL, LBS_EXTENDEDSEL
+			list->setSelectionMode(c.style & 8 ? QAbstractItemView::MultiSelection : QAbstractItemView::ExtendedSelection);
+		return list;
+	}
 	if(Is(c, "ScrollBar"))
 		return new QScrollBar{(c.style & 1) ? Qt::Vertical : Qt::Horizontal, parent};
 	if(Is(c, "msctls_trackbar32"))
 	{
 		auto slider = new QSlider{(c.style & 2) ? Qt::Vertical : Qt::Horizontal, parent};
+		if(c.style & 2)
+		{
+			// The lowest value is at the top on Windows
+			slider->setInvertedAppearance(true);
+			slider->setInvertedControls(true);
+		}
 		slider->setTickPosition((c.style & 0x10) ? QSlider::NoTicks : (c.style & 8) ? QSlider::TicksBothSides : QSlider::TicksBelow);
 		return slider;
 	}
@@ -172,19 +193,18 @@ static QWidget *CreateWidget(const DialogControl &c, QWidget *parent)
 	{
 		return new SpinWidget{parent};
 	}
-	if(Is(c, "SysListView32") || Is(c, "SysTreeView32"))
+	if(Is(c, "SysListView32"))
+		return CreateList(parent, c.style);
+	if(Is(c, "SysTreeView32"))
 	{
 		auto tree = new QTreeWidget{parent};
-		tree->setRootIsDecorated(Is(c, "SysTreeView32"));
-		tree->setHeaderHidden(Is(c, "SysTreeView32"));
+		tree->setHeaderHidden(true);
 		tree->setHeaderLabels({QString{}});
 		return tree;
 	}
 	if(Is(c, "SysTabControl32"))
 	{
-		auto tabs = new QTabBar{parent};
-		tabs->setExpanding(false);
-		return tabs;
+		return CreateTabs(parent);
 	}
 	if(Is(c, "SysLink"))
 	{
@@ -193,7 +213,7 @@ static QWidget *CreateWidget(const DialogControl &c, QWidget *parent)
 		return label;
 	}
 	if(Is(c, "ToolbarWindow32"))
-		return new QToolBar{parent};  // Filled with buttons by the application
+		return CreateToolBar(parent);  // Filled with buttons by the application
 	qFatal("Unsupported control class %s", c.windowClass);
 }
 
@@ -211,13 +231,28 @@ SpinWidget::SpinWidget(QWidget *parent)
 		button->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
 		button->setFocusPolicy(Qt::NoFocus);
 		layout->addWidget(button);
+		connect(button, &QToolButton::pressed, this, [this] {
+			// Also sent before every repetition
+			if(!m_held.isValid())
+				m_held.start();
+		});
+		connect(button, &QToolButton::released, this, [this, button] {
+			if(!button->isDown())
+				m_held.invalidate();
+		});
 		connect(button, &QToolButton::clicked, this, [this, arrow] {
 			ControlHost *host = ControlHost::Of(this), *dialog = host ? ControlHost::Of(GetParent(host->Handle())) : nullptr;
 			if(!dialog)
 				return;
 			if(ControlHost *buddy = ControlHost::Of(m_buddy))
 				m_pos = buddy->Text().toInt();
-			const int step = ((arrow == Qt::UpArrow) == (m_min <= m_max)) ? 1 : -1;
+			int increment = 1;
+			for(const UDACCEL &accel : m_accel)
+			{
+				if(!accel.nSec || (m_held.isValid() && m_held.elapsed() >= accel.nSec * 1000))
+					increment = static_cast<int>(accel.nInc);
+			}
+			const int step = ((arrow == Qt::UpArrow) == (m_min <= m_max)) ? increment : -increment;
 			SetPos(m_pos + step);
 			dialog->DispatchEvent(WM_VSCROLL, static_cast<WPARAM>(MAKELONG(SB_THUMBPOSITION, m_pos)), reinterpret_cast<LPARAM>(host->Handle()));
 		});
@@ -235,7 +270,10 @@ void SpinWidget::SetPos(int pos)
 ControlHost *CreateNativeControl(const DialogControl &c, QWidget *parent)
 {
 	QWidget *widget = CreateWidget(c, parent);
-	widget->setFont(parent->font());
+	QFont font = parent->font();
+	if(!dynamic_cast<NativeDialog *>(parent))
+		font.setPixelSize(12);  // Controls outside of dialogs
+	widget->setFont(font);
 	widget->setVisible(c.style & 0x10000000);
 	widget->setEnabled(!(c.style & 0x08000000));
 	auto host = new ControlHost{widget, c.id, c.style, QString::fromLatin1(c.windowClass).toStdWString()};
@@ -248,7 +286,7 @@ ControlHost *CreateNativeControl(const DialogControl &c, QWidget *parent)
 	}
 	if(auto list = qobject_cast<QListWidget *>(widget))
 	{
-		QObject::connect(list, &QListWidget::currentRowChanged, host, [host] { host->NotifyParent(LBN_SELCHANGE); });
+		QObject::connect(list, &QListWidget::itemSelectionChanged, host, [host] { host->NotifyParent(LBN_SELCHANGE); });
 		QObject::connect(list, &QListWidget::itemDoubleClicked, host, [host] { host->NotifyParent(LBN_DBLCLK); });
 	}
 	if(auto slider = qobject_cast<QSlider *>(widget))
@@ -261,13 +299,37 @@ ControlHost *CreateNativeControl(const DialogControl &c, QWidget *parent)
 	return host;
 }
 
+// Qt does not wrap the text of buttons
+static QString WrapText(const QString &text, const QFontMetrics &metrics, int width)
+{
+	QString result, line;
+	for(const QString &word : text.split(' '))
+	{
+		const QString longer = line.isEmpty() ? word : line + ' ' + word;
+		if(!line.isEmpty() && metrics.size(Qt::TextShowMnemonic, longer).width() > width)
+		{
+			result += line + '\n';
+			line = word;
+		} else
+			line = longer;
+	}
+	return result + line;
+}
+
 NativeDialog::NativeDialog(const DialogTemplate &tmpl, QWidget *parent)
 	: QDialog{parent}
 {
 	setObjectName(tmpl.name);
 	setWindowTitle(QString::fromUtf8(tmpl.caption));
 	setFont(DialogFont());
-	if(tmpl.style & 0x00040000)  // WS_THICKFRAME
+	const bool embedded = (tmpl.style & WS_CHILD) && parent;
+	if(embedded)
+	{
+		setWindowFlags(Qt::Widget);
+		setBackgroundRole(QPalette::Window);  // Views have the colour of text fields
+		setAutoFillBackground(true);
+	}
+	if(embedded || (tmpl.style & WS_THICKFRAME))
 		resize(UnitsX(tmpl.w), UnitsY(tmpl.h));
 	else
 		setFixedSize(UnitsX(tmpl.w), UnitsY(tmpl.h));
@@ -293,6 +355,8 @@ NativeDialog::NativeDialog(const DialogTemplate &tmpl, QWidget *parent)
 			previous->setGeometry(buddyRect);
 		}
 		widget->setGeometry(rect);
+		if(auto button = qobject_cast<QAbstractButton *>(widget); button && (c.style & BS_MULTILINE))
+			button->setText(WrapText(button->text(), button->fontMetrics(), rect.width() - ((c.style & 0xF) > BS_DEFPUSHBUTTON ? 20 : 8)));
 		if(qobject_cast<QGroupBox *>(widget))
 		{
 			widget->setAttribute(Qt::WA_TransparentForMouseEvents);
@@ -309,7 +373,7 @@ NativeDialog::NativeDialog(const DialogTemplate &tmpl, QWidget *parent)
 			mnemonicLabels.clear();
 			if(previousTabStop)
 				setTabOrder(previousTabStop, widget);
-			else
+			else if(!embedded)
 				widget->setFocus();
 			previousTabStop = widget;
 		} else
@@ -350,6 +414,8 @@ void ApplyWindowsLook(bool dark)
 	p.setColor(QPalette::HighlightedText, Qt::white);
 	for(const auto role : {QPalette::WindowText, QPalette::Text, QPalette::ButtonText})
 		p.setColor(QPalette::Disabled, role, QColor{c.disabled});
+	if(dark)
+		p.setColor(QPalette::Light, QColor{c.group});  // Edges of sunken frames
 	QApplication::setPalette(p);
 
 	QString css = QStringLiteral(R"(

@@ -20,18 +20,21 @@ SUBSTITUTIONS = {
     # File names are not wide strings on Linux
     "mptrack/MainFrm.cpp": [("mpt::winstring path = pathMPT.AsNative();", "mpt::winstring path = pathMPT.ToWide();"),
                              ("mpt::PathString::FromNative(fileName.data())", "mpt::PathString::FromWide(fileName.data())"),
-                             # Not ported yet: tool bar, tree view, start screen, list of modified documents (MFC's own question appears instead)
+                             # Not ported yet: tool bar, tree view, start screen
                              ("	if (!m_wndToolBar.Create(this)) return -1;\n", ""),
                              ("	if (!m_wndTree.Create(this, IDD_TREEVIEW, TrackerSettings::Instance().treeViewOnLeft ? CBRS_LEFT : CBRS_RIGHT, IDD_TREEVIEW)) return -1;\n", ""),
                              ("	m_wndToolBar.Init(this);\n	m_wndTree.RecalcLayout();\n", ""),
-                             ("const bool shouldLoad = !m_unloading &&", "const bool shouldLoad = false && !m_unloading &&"),
-                             ("	if(!(TrackerSettings::Instance().patternSetup & PatternSetup::NoCustomCloseDialog))\n	{\n		// Show modified", "	if(false)\n	{\n		// Show modified")],
-    # Not ported yet: the upper half of the document window and all lower halves except the pattern editor
-    "mptrack/Childfrm.cpp": [
-        ("	// create a splitter with 2 rows, 1 column\n", "#if 0\n"),
-        ("	const BOOL bStatus = ChangeViewClass(RUNTIME_CLASS(CViewGlobals), pContext);\n", "#endif\n	pContext->m_pNewViewClass = RUNTIME_CLASS(CViewPattern);\n	CWnd *view = CreateView(pContext);\n	const BOOL bStatus = (view != nullptr);\n	m_dpi = HighDPISupport::GetDpiForWindow(m_hWnd);\n	if(view)\n	{\n		m_hWndView = view->m_hWnd;\n		m_currentViewClassName = pContext->m_pNewViewClass->m_lpszClassName;\n		AttachPatternControls(static_cast<CView &>(*view), *this);\n	}\n"),
-        ("CChildFrame::CChildFrame()\n", "void AttachPatternControls(CView &view, CWnd &frame);  // native/app/PatternControls.cpp\n\nCChildFrame::CChildFrame()\n"),
+                             ("const bool shouldLoad = !m_unloading &&", "const bool shouldLoad = false && !m_unloading &&")],
+    "mptrack/View_smp.cpp": [("mpt::PathString::FromNative(fileName.data())", "mpt::PathString::FromWide(fileName.data())")],
+    "mptrack/View_ins.cpp": [("mpt::PathString::FromNative(fileName.data())", "mpt::PathString::FromWide(fileName.data())")],
+    "mptrack/ExternalSamples.cpp": [
+        ('_T("Missing External Samples - ") + m_modDoc.GetPathNameMpt().GetFilename().AsNative()', '_T("Missing External Samples - ") + m_modDoc.GetPathNameMpt().GetFilename().ToWide()'),
+        ('_T("Modified External Samples - ") + m_modDoc.GetPathNameMpt().GetFilename().AsNative()', '_T("Modified External Samples - ") + m_modDoc.GetPathNameMpt().GetFilename().ToWide()'),
+        ('_T("Unable to load sample:\\n") + fileName.AsNative()', '_T("Unable to load sample:\\n") + fileName.ToWide()'),
     ],
+    "mptrack/OPLExport.cpp": [('mpt::PathString::FromNative(MPT_TFORMAT(" ({})")', 'mpt::PathString::FromWide(MPT_TFORMAT(" ({})")')],
+    # Selecting the old pen again relies on HGDIOBJ being void *
+    "mptrack/Ctrl_seq.cpp": [("HGDIOBJ oldPen = dc.SelectStockObject(DC_PEN);", "HGDIOBJ oldPen = dc.SelectObject(::GetStockObject(DC_PEN));")],
     "mptrack/TrackerSettings.cpp": [
         ("TCHAR dir[MAX_PATH] = {0};", "char dir[MAX_PATH] = {0};"),
         # Dark mode has its own set of pattern, sample and envelope colours

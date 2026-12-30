@@ -7,6 +7,7 @@
 #include <QComboBox>
 #include <QContextMenuEvent>
 #include <QHash>
+#include <QHelpEvent>
 #include <QLabel>
 #include <QLayout>
 #include <QLineEdit>
@@ -25,6 +26,7 @@
 #include <QScrollBar>
 #include <QSlider>
 #include <QStatusBar>
+#include <QTextBlock>
 #include <QToolTip>
 #include <QVBoxLayout>
 
@@ -382,6 +384,15 @@ LRESULT ControlHost::DefaultProc(UINT message, WPARAM wParam, LPARAM lParam)
 			FillRect(reinterpret_cast<HDC>(wParam), &rect, GetSysColorBrush(COLOR_BTNFACE));
 		}
 		return 1;
+	case WM_PAINT:
+		if(auto own = dynamic_cast<MfcWidget *>(m_widget))
+		{
+			const DWORD type = m_className == L"Static" ? m_style & 0x1F : 0;
+			CPaintDC dc{Wnd()};
+			if(type >= SS_BLACKRECT && type <= SS_WHITERECT)
+				dc.FillSolidRect(CRect{0, 0, own->viewport()->width(), own->viewport()->height()}, GetSysColor(type == SS_BLACKRECT ? COLOR_WINDOWFRAME : type == SS_GRAYRECT ? COLOR_BTNSHADOW : COLOR_WINDOW));
+		}
+		return 0;
 	case WM_RBUTTONUP:
 	{
 		POINT pt{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
@@ -394,6 +405,26 @@ LRESULT ControlHost::DefaultProc(UINT message, WPARAM wParam, LPARAM lParam)
 		if(ControlHost *parent = m_widget->isWindow() ? nullptr : Of(GetParent(Handle())))
 			return parent->Dispatch(message, wParam, lParam);
 		return 0;
+	case CB_ADDSTRING:
+		if(auto combo = qobject_cast<QComboBox *>(m_widget))
+		{
+			const QSignalBlocker blocker{combo};
+			const int current = combo->currentIndex();
+			combo->addItem(FromWide(reinterpret_cast<const TCHAR *>(lParam)));
+			combo->setCurrentIndex(current);
+			return combo->count() - 1;
+		}
+		return CB_ERR;
+	case EM_SETLIMITTEXT:
+		if(auto edit = qobject_cast<QLineEdit *>(m_widget))
+			edit->setMaxLength(wParam ? static_cast<int>(wParam) : 32767);
+		return 0;
+	case WM_SETFONT:
+		m_font = reinterpret_cast<HFONT>(wParam);
+		m_widget->setFont(m_font ? ToQFont(m_font) : DialogFont());
+		return 0;
+	case WM_GETFONT:
+		return reinterpret_cast<LRESULT>(m_font);
 	case WM_SETTEXT:
 		SetText(FromWide(reinterpret_cast<LPCTSTR>(lParam)));
 		return TRUE;
@@ -436,6 +467,39 @@ bool ControlHost::eventFilter(QObject *, QEvent *event)
 	case QEvent::Hide:
 		if(!event->spontaneous())
 			DispatchEvent(WM_SHOWWINDOW, event->type() == QEvent::Show);
+		break;
+	case QEvent::ToolTip:
+		if(!dynamic_cast<MfcWidget *>(m_widget) && !m_widget->isWindow() && ShowTip(this, static_cast<QHelpEvent *>(event)))
+			return true;
+		break;
+	case QEvent::MouseButtonPress:
+		// Dialogs want to know whether the mouse or the keyboard is used
+		if(auto mouse = static_cast<QMouseEvent *>(event); !dynamic_cast<MfcWidget *>(m_widget))
+		{
+			for(ControlHost *host = this; host && !host->m_widget->isWindow(); host = Of(GetParent(host->Handle())))
+			{
+				if(auto view = dynamic_cast<CView *>(host->m_wnd))
+				{
+					FromQt([view] { if(CFrameWnd *frame = view->GetParentFrame()) frame->SetActiveView(view); });
+					break;
+				}
+			}
+			const QPointer<ControlHost> alive{this};
+			const QPoint pos = mouse->position().toPoint();
+			if(PreTranslate(mouse->button() == Qt::RightButton ? WM_RBUTTONDOWN : mouse->button() == Qt::MiddleButton ? WM_MBUTTONDOWN : WM_LBUTTONDOWN, 0, MAKELPARAM(pos.x(), pos.y())) || !alive)
+				return true;
+		}
+		break;
+	case QEvent::FocusIn:
+	case QEvent::FocusOut:
+		if(const auto reason = static_cast<QFocusEvent *>(event)->reason(); reason != Qt::PopupFocusReason && reason != Qt::ActiveWindowFocusReason)
+		{
+			const bool in = event->type() == QEvent::FocusIn;
+			if(m_edit)
+				NotifyParent(in ? EN_SETFOCUS : EN_KILLFOCUS);
+			else if(qobject_cast<QComboBox *>(m_widget))
+				NotifyParent(in ? CBN_SETFOCUS : CBN_KILLFOCUS);
+		}
 		break;
 	case QEvent::Close:
 		if(!m_wnd || m_className == L"#32770")
@@ -489,8 +553,12 @@ bool ControlHost::eventFilter(QObject *, QEvent *event)
 		const QString text = key->text();
 		if(text.isEmpty() || !text.at(0).isPrint() || (key->modifiers() & (Qt::ControlModifier | Qt::AltModifier)))
 			return false;  // Cursor movement, deletion, shortcuts...
+		const QPointer<ControlHost> alive{this};
 		for(const char32_t c : text.toStdU32String())
-			DispatchEvent(WM_CHAR, c, 1);
+		{
+			if(alive && !PreTranslate(WM_CHAR, c, 1) && alive)
+				DispatchEvent(WM_CHAR, c, 1);
+		}
 		return true;
 	}
 	case QEvent::MouseButtonRelease:
@@ -520,6 +588,7 @@ MfcWidget::MfcWidget(QWidget *parent)
 	, m_picture{1, 1, QImage::Format_RGB32}
 {
 	setFrameShape(QFrame::NoFrame);
+	setMouseTracking(true);
 	setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
 	setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
 	viewport()->setMouseTracking(true);
@@ -562,6 +631,111 @@ void MfcWidget::Changed(const QRect &rect)
 {
 	if(!m_inPaintEvent && !rect.isEmpty())
 		viewport()->update(rect);
+}
+
+void MfcWidget::FrameChanged(const QRect &rect)
+{
+	if(!m_inPaintEvent && !rect.isEmpty())
+		update(rect);
+}
+
+void MfcWidget::UpdateFrame()
+{
+	ControlHost *host = ControlHost::Of(this);
+	if(!host)
+		return;
+	NCCALCSIZE_PARAMS params{};
+	const QPoint pos = mapToGlobal(QPoint{0, 0});
+	const RECT window{pos.x(), pos.y(), pos.x() + width(), pos.y() + height()};
+	RECT &client = params.rgrc[0];
+	client = window;
+	FromQt([&] { host->Dispatch(WM_NCCALCSIZE, TRUE, reinterpret_cast<LPARAM>(&params)); });
+	const QMargins margins{client.left - window.left, client.top - window.top, window.right - client.right, window.bottom - client.bottom};
+	if(!margins.isNull() && m_framePicture.size() != size())
+	{
+		m_framePicture = QImage{size().expandedTo({1, 1}), QImage::Format_RGB32};
+		m_framePicture.fill(palette().color(QPalette::Window));
+		update();
+	}
+	if(margins != m_margins)
+	{
+		m_margins = margins;
+		setViewportMargins(margins);
+	}
+}
+
+// The strip around the client area. Everything else belongs to the viewport.
+bool MfcWidget::FrameMessage(UINT message, QMouseEvent *event)
+{
+	ControlHost *host = ControlHost::Of(this);
+	if(!host || m_margins.isNull())
+		return false;
+	const QPoint pos = event->globalPosition().toPoint();
+	const LPARAM lParam = MAKELPARAM(pos.x(), pos.y());
+	const QPointer<ControlHost> alive{host};
+	FromQt([&] {
+		const auto hit = static_cast<WPARAM>(host->Dispatch(WM_NCHITTEST, 0, lParam));
+		if(!host->PreTranslate(message, hit, lParam) && alive)
+			host->Dispatch(message, hit, lParam);
+	});
+	return true;
+}
+
+bool MfcWidget::event(QEvent *event)
+{
+	const auto mouse = [&] { return static_cast<QMouseEvent *>(event); };
+	switch(event->type())
+	{
+	case QEvent::Resize:
+	case QEvent::Show:
+		UpdateFrame();
+		break;
+	case QEvent::Paint:
+		if(ControlHost *host = ControlHost::Of(this); host && !m_margins.isNull())
+		{
+			m_inPaintEvent = true;
+			host->DispatchEvent(WM_NCPAINT, 1);
+			m_inPaintEvent = false;
+			QPainter{this}.drawImage(0, 0, m_framePicture);
+			return true;
+		}
+		break;
+	case QEvent::MouseMove:
+		if(FrameMessage(WM_NCMOUSEMOVE, mouse()))
+			return true;
+		break;
+	case QEvent::MouseButtonPress:
+		if(mouse()->button() == Qt::LeftButton && FrameMessage(WM_NCLBUTTONDOWN, mouse()))
+			return true;
+		break;
+	case QEvent::MouseButtonRelease:
+		if(FrameMessage(mouse()->button() == Qt::LeftButton ? WM_NCLBUTTONUP : WM_NCRBUTTONUP, mouse()))
+			return true;
+		break;
+	case QEvent::MouseButtonDblClick:
+		if(mouse()->button() == Qt::LeftButton && FrameMessage(WM_NCLBUTTONDBLCLK, mouse()))
+			return true;
+		break;
+	case QEvent::Leave:
+		if(!m_margins.isNull())
+		{
+			// Windows does not report this, which leaves the last button highlighted
+			QMouseEvent outside{QEvent::MouseMove, QPointF{-1, -1}, mapToGlobal(QPointF{-1, -1}), Qt::NoButton, Qt::NoButton, Qt::NoModifier};
+			FrameMessage(WM_NCMOUSEMOVE, &outside);
+		}
+		break;
+	case QEvent::ToolTip:
+		if(ControlHost *host = ControlHost::Of(this); host && !m_margins.isNull())
+		{
+			auto help = static_cast<QHelpEvent *>(event);
+			QHelpEvent inside{QEvent::ToolTip, viewport()->mapFrom(this, help->pos()), help->globalPos()};
+			return ShowTip(host, &inside);
+		}
+		break;
+	default:
+		break;
+	}
+	return QAbstractScrollArea::event(event);
 }
 
 void MfcWidget::UpdateSize()
@@ -650,6 +824,14 @@ bool MfcWidget::viewportEvent(QEvent *event)
 	case QEvent::Resize:
 		UpdateSize();
 		return true;
+	case QEvent::Enter:
+		if(!m_margins.isNull())
+		{
+			auto enter = static_cast<QEnterEvent *>(event);
+			QMouseEvent move{QEvent::MouseMove, enter->position(), enter->globalPosition(), Qt::NoButton, Qt::NoButton, Qt::NoModifier};
+			FrameMessage(WM_NCMOUSEMOVE, &move);
+		}
+		return true;
 	case QEvent::MouseButtonPress:
 		if(host)
 		{
@@ -695,6 +877,8 @@ bool MfcWidget::viewportEvent(QEvent *event)
 		event->accept();
 		return true;
 	}
+	case QEvent::ToolTip:
+		return host && ShowTip(host, static_cast<QHelpEvent *>(event));
 	case QEvent::ContextMenu:
 		if(auto menu = static_cast<QContextMenuEvent *>(event); host && menu->reason() != QContextMenuEvent::Mouse)
 			host->DispatchEvent(WM_CONTEXTMENU, reinterpret_cast<WPARAM>(host->Handle()), -1);
@@ -715,6 +899,14 @@ const CRuntimeClass CMDIChildWnd::classCMDIChildWnd{"CMDIChildWnd", nullptr, &CF
 const CRuntimeClass CDocument::classCDocument{"CDocument", nullptr, &CObject::classCObject};
 const CRuntimeClass CView::classCView{"CView", nullptr, &CWnd::classCWnd};
 const CRuntimeClass CScrollView::classCScrollView{"CScrollView", nullptr, &CView::classCView};
+const CRuntimeClass CFormView::classCFormView{"CFormView", nullptr, &CScrollView::classCScrollView};
+static const CWnd &MakeOrder(HWND value)
+{
+	auto wnd = new CWnd;  // Never destroyed, because it is not a window
+	wnd->m_hWnd = value;
+	return *wnd;
+}
+const CWnd &CWnd::wndTop = MakeOrder(HWND_TOP), &CWnd::wndBottom = MakeOrder(HWND_BOTTOM);
 const SIZE CScrollView::sizeDefault{0, 0};
 const RECT CFrameWnd::rectDefault{0, 0, 0, 0};
 
@@ -818,6 +1010,7 @@ BOOL CFont::CreateFont(int height, int width, int escapement, int orientation, i
 	CopyOut(name, font.lfFaceName, static_cast<int>(std::size(font.lfFaceName)));
 	return CreateFontIndirect(&font);
 }
+BOOL CBitmap::CreateBitmap(int width, int height, UINT planes, UINT bitsPerPixel, const void *bits) { return Attach(::CreateBitmap(width, height, planes, bitsPerPixel, bits)); }
 BOOL CBitmap::CreateCompatibleBitmap(CDC *dc, int width, int height) { return Attach(::CreateCompatibleBitmap(dc->m_hDC, width, height)); }
 
 CDC *CDC::FromHandle(HDC dc)
@@ -956,7 +1149,7 @@ BOOL CWnd::CreateEx(DWORD exStyle, LPCTSTR className, LPCTSTR name, DWORD style,
 	}
 	style = static_cast<DWORD>(cs.style);
 
-	static constexpr const char *controls[] = {"Button", "Static", "Edit", "ComboBox", "ComboBoxEx32", "ListBox", "ScrollBar", "msctls_trackbar32", "msctls_progress32", "msctls_updown32", "SysListView32", "SysTreeView32", "SysTabControl32", "SysLink"};
+	static constexpr const char *controls[] = {"Button", "Static", "Edit", "ComboBox", "ComboBoxEx32", "ListBox", "ScrollBar", "ToolbarWindow32", "msctls_trackbar32", "msctls_progress32", "msctls_updown32", "SysListView32", "SysTreeView32", "SysTabControl32", "SysLink"};
 	const QByteArray type = FromWide(cs.lpszClass).toUtf8(), text = FromWide(cs.lpszName).toUtf8();
 	const auto known = std::find_if(std::begin(controls), std::end(controls), [&](const char *c) { return !type.compare(c, Qt::CaseInsensitive); });
 	QWidget *parentWidget = ToWidget(cs.hwndParent);
@@ -976,6 +1169,8 @@ BOOL CWnd::CreateEx(DWORD exStyle, LPCTSTR className, LPCTSTR name, DWORD style,
 		::DestroyWindow(created);
 		return FALSE;
 	}
+	if(auto own = dynamic_cast<MfcWidget *>(host->m_widget))
+		own->UpdateFrame();
 	if(style & WS_VISIBLE)
 		host->m_widget->show();
 	return TRUE;
@@ -1062,6 +1257,15 @@ static void SetChecked(QAbstractButton *button, bool checked)
 }
 void CWnd::CheckDlgButton(int id, UINT check) { SetChecked(ButtonOf(::GetDlgItem(m_hWnd, id)), check != 0); }
 UINT CWnd::IsDlgButtonChecked(int id) const { auto button = ButtonOf(::GetDlgItem(m_hWnd, id)); return button && button->isChecked(); }
+int CWnd::GetCheckedRadioButton(int first, int last) const
+{
+	for(int id = first; id <= last; id++)
+	{
+		if(IsDlgButtonChecked(id))
+			return id;
+	}
+	return 0;
+}
 void CWnd::CheckRadioButton(int first, int last, int checked)
 {
 	for(int id = first; id <= last; id++)
@@ -1121,6 +1325,12 @@ void CWnd::ScrollWindow(int dx, int dy, const RECT *rect, const RECT *clip)
 	if(clip)
 		area &= QRect{clip->left, clip->top, clip->right - clip->left, clip->bottom - clip->top};
 	widget->ScrollArea(dx, dy, area);
+	if(!rect)
+	{
+		for(QObject *child : widget->viewport()->children())
+			if(auto w = qobject_cast<QWidget *>(child))
+				w->move(w->pos() + QPoint{dx, dy});
+	}
 }
 void CWnd::SetFont(CFont *font, BOOL)
 {
@@ -1313,7 +1523,7 @@ BOOL CWnd::OnNotify(WPARAM, LPARAM lParam, LRESULT *result)
 {
 	AFX_CMDINFO info;
 	info.notify = reinterpret_cast<NMHDR *>(lParam);
-	info.id = static_cast<UINT>(info.notify->idFrom);
+	info.id = static_cast<UINT>(::GetDlgCtrlID(info.notify->hwndFrom));  // 0 for tooltips
 	info.code = static_cast<int>(info.notify->code);
 	CWnd *child = FromHandlePermanent(info.notify->hwndFrom);
 	const LPARAM data = reinterpret_cast<LPARAM>(&info);
@@ -1364,6 +1574,34 @@ void CEdit::ReplaceSel(const TCHAR *text, BOOL)
 	else if(auto multiLine = Control<QPlainTextEdit>(this))
 		multiLine->insertPlainText(FromWide(text).remove('\r'));
 }
+BOOL CEdit::GetModify() const
+{
+	if(auto text = Control<QPlainTextEdit>(this))
+		return text->document()->isModified();
+	auto edit = Control<QLineEdit>(this);
+	return edit && edit->isModified();
+}
+void CEdit::SetModify(BOOL modified)
+{
+	if(auto text = Control<QPlainTextEdit>(this))
+		text->document()->setModified(modified);
+	else if(auto edit = Control<QLineEdit>(this))
+		edit->setModified(modified);
+}
+int CEdit::LineFromChar(int index) const
+{
+	auto text = Control<QPlainTextEdit>(this);
+	if(!text)
+		return 0;
+	return text->document()->findBlock(index < 0 ? text->textCursor().selectionStart() : index).blockNumber();
+}
+int CEdit::LineIndex(int line) const
+{
+	auto text = Control<QPlainTextEdit>(this);
+	if(!text)
+		return 0;
+	return line < 0 ? text->textCursor().block().position() : text->document()->findBlockByNumber(line).position();
+}
 UINT CEdit::GetLimitText() const { auto edit = Control<QLineEdit>(this); return edit ? static_cast<UINT>(edit->maxLength()) : 0; }
 void CEdit::SetLimitText(UINT size)
 {
@@ -1409,6 +1647,76 @@ int CComboBox::SetCurSel(int index)
 DWORD_PTR CComboBox::GetItemData(int index) const { auto box = Control<QComboBox>(this); return box ? static_cast<DWORD_PTR>(box->itemData(index).toULongLong()) : 0; }
 int CComboBox::SetItemData(int index, DWORD_PTR data) { if(auto box = Control<QComboBox>(this)) box->setItemData(index, static_cast<qulonglong>(data)); return 0; }
 
+void CComboBox::Clear() { if(auto box = Control<QComboBox>(this); box && box->lineEdit()) box->lineEdit()->del(); }
+static constexpr int ComboImage = Qt::UserRole + 100;
+int CComboBoxEx::InsertItem(const COMBOBOXEXITEM *item)
+{
+	const int pos = InsertString(static_cast<int>(item->iItem), (item->mask & CBEIF_TEXT) ? item->pszText : L"");
+	if(pos >= 0 && (item->mask & CBEIF_LPARAM))
+		SetItemData(pos, static_cast<DWORD_PTR>(item->lParam));
+	if(auto box = Control<QComboBox>(this); box && pos >= 0 && (item->mask & CBEIF_IMAGE))
+		box->setItemData(pos, item->iImage, ComboImage);
+	return pos;
+}
+CImageList *CComboBoxEx::SetImageList(CImageList *list)
+{
+	auto box = Control<QComboBox>(this);
+	for(int i = 0; box && i < box->count(); i++)
+	{
+		if(const QVariant image = box->itemData(i, ComboImage); image.isValid())
+			box->setItemIcon(i, QPixmap::fromImage(ImageOf(list->m_hImageList, image.toInt())));
+	}
+	return nullptr;
+}
+
+int CListBox::InsertString(int index, LPCTSTR text)
+{
+	auto list = Control<QListWidget>(this);
+	if(!list)
+		return LB_ERR;
+	const QSignalBlocker blocker{list};
+	const int pos = index < 0 ? list->count() : std::min(index, list->count());
+	list->insertItem(pos, FromWide(text));
+	return pos;
+}
+int CListBox::DeleteString(UINT index)
+{
+	auto list = Control<QListWidget>(this);
+	if(!list)
+		return LB_ERR;
+	const QSignalBlocker blocker{list};
+	delete list->takeItem(static_cast<int>(index));
+	return list->count();
+}
+int CListBox::SelItemRange(BOOL select, int first, int last)
+{
+	for(int i = first; i <= last && i < GetCount(); i++)
+		SetSel(i, select);
+	return 0;
+}
+int CListBox::GetCount() const { auto list = Control<QListWidget>(this); return list ? list->count() : 0; }
+int CListBox::GetSel(int index) const { auto list = Control<QListWidget>(this); return list && list->item(index) ? list->item(index)->isSelected() : LB_ERR; }
+int CListBox::SetSel(int index, BOOL select)
+{
+	auto list = Control<QListWidget>(this);
+	if(!list)
+		return LB_ERR;
+	const QSignalBlocker blocker{list};
+	for(int i = std::max(index, 0); i < (index < 0 ? list->count() : std::min(index + 1, list->count())); i++)
+		list->item(i)->setSelected(select);
+	return 0;
+}
+int CListBox::GetSelCount() const { auto list = Control<QListWidget>(this); return list ? static_cast<int>(list->selectedItems().size()) : 0; }
+int CListBox::GetSelItems(int max, int *items) const
+{
+	int found = 0;
+	for(int i = 0; i < GetCount() && found < max; i++)
+	{
+		if(GetSel(i) > 0)
+			items[found++] = i;
+	}
+	return found;
+}
 int CListBox::AddString(LPCTSTR text)
 {
 	auto list = Control<QListWidget>(this);
@@ -1456,39 +1764,25 @@ int CSpinButtonCtrl::SetPos32(int pos) { SpinWidget *spin = Spin(this); if(!spin
 int CSpinButtonCtrl::SetPos(int pos) { return SetPos32(pos); }
 void CSpinButtonCtrl::SetRange32(int low, int high) { if(SpinWidget *spin = Spin(this)) { spin->m_min = low; spin->m_max = high; } }
 void CSpinButtonCtrl::SetRange(short low, short high) { SetRange32(low, high); }
+void CSpinButtonCtrl::GetRange32(int &low, int &high) const { if(const SpinWidget *spin = Spin(this)) { low = spin->m_min; high = spin->m_max; } }
+BOOL CSpinButtonCtrl::SetAccel(int count, UDACCEL *accel) { SpinWidget *spin = Spin(this); if(spin) spin->m_accel.assign(accel, accel + count); return spin != nullptr; }
 
 int CSliderCtrl::GetPos() const { auto slider = Control<QSlider>(this); return slider ? slider->value() : 0; }
 void CSliderCtrl::SetPos(int pos) { if(auto slider = Control<QSlider>(this)) { const QSignalBlocker blocker{slider}; slider->setValue(pos); } }
 void CSliderCtrl::SetRange(int min, int max, BOOL) { if(auto slider = Control<QSlider>(this)) { const QSignalBlocker blocker{slider}; slider->setRange(min, max); } }
 void CSliderCtrl::SetTicFreq(int freq) { if(auto slider = Control<QSlider>(this)) slider->setTickInterval(freq); }
+int CSliderCtrl::SetLineSize(int size) { if(auto slider = Control<QSlider>(this)) slider->setSingleStep(size); return 0; }
 int CSliderCtrl::SetPageSize(int size) { if(auto slider = Control<QSlider>(this)) slider->setPageStep(size); return 0; }
 
 BOOL CToolTipCtrl::Create(CWnd *, DWORD) { return TRUE; }
 void CToolTipCtrl::Pop() { QToolTip::hideText(); }
 
 // Used by parts of the program that are not ported yet
-BOOL CTabCtrl::Create(DWORD, const RECT &, CWnd *, UINT) { AfxNotImplemented("Tabs"); }
-int CTabCtrl::GetItemCount() const { return 0; }
-int CTabCtrl::GetCurSel() const { return -1; }
-int CTabCtrl::SetCurSel(int) { return -1; }
-BOOL CTabCtrl::GetItem(int, TCITEM *) const { return FALSE; }
-LONG CTabCtrl::InsertItem(int, TCITEM *) { return -1; }
-BOOL CTabCtrl::DeleteAllItems() { return TRUE; }
-CImageList *CTabCtrl::SetImageList(CImageList *) { return nullptr; }
-void CTabCtrl::AdjustRect(BOOL, RECT *) {}
 HTREEITEM CTreeCtrl::GetSelectedItem() const { return nullptr; }
 HTREEITEM CTreeCtrl::GetNextItem(HTREEITEM, UINT) const { return nullptr; }
 HTREEITEM CTreeCtrl::GetFirstVisibleItem() const { return nullptr; }
 BOOL CTreeCtrl::SelectItem(HTREEITEM) { return FALSE; }
 BOOL CTreeCtrl::GetItemRect(HTREEITEM, RECT *, BOOL) const { return FALSE; }
-BOOL CToolBarCtrl::Create(DWORD, const RECT &, CWnd *, UINT) { AfxNotImplemented("Tool bars"); }
-BOOL CToolBarCtrl::AddButtons(int, TBBUTTON *) { return FALSE; }
-BOOL CToolBarCtrl::SetState(int, UINT) { return FALSE; }
-BOOL CToolBarCtrl::SetButtonSize(CSize) { return FALSE; }
-BOOL CToolBarCtrl::SetBitmapSize(CSize) { return FALSE; }
-CImageList *CToolBarCtrl::SetImageList(CImageList *) { return nullptr; }
-CImageList *CToolBarCtrl::SetDisabledImageList(CImageList *) { return nullptr; }
-BOOL CToolBarCtrl::GetRect(int, RECT *) const { return FALSE; }
 CSize CControlBar::CalcFixedLayout(BOOL, BOOL) { return {}; }
 CSize CControlBar::CalcDynamicLayout(int, DWORD) { return {}; }
 BOOL CToolBar::Create(CWnd *, DWORD, UINT) { AfxNotImplemented("Tool bars"); }
@@ -1501,14 +1795,6 @@ int CToolBar::CommandToIndex(UINT) const { return -1; }
 void CToolBar::GetItemRect(int, RECT *rect) const { *rect = {}; }
 void CToolBar::SetSizes(SIZE, SIZE) {}
 BOOL CDialogBar::Create(CWnd *, UINT, UINT, UINT) { AfxNotImplemented("Dialog bars"); }
-BOOL CSplitterWnd::CreateStatic(CWnd *, int, int, DWORD, UINT) { AfxNotImplemented("Splitter windows"); }
-BOOL CSplitterWnd::CreateView(int, int, CRuntimeClass *, SIZE, CCreateContext *) { AfxNotImplemented("Splitter windows"); }
-void CSplitterWnd::DeleteView(int, int) {}
-CWnd *CSplitterWnd::GetPane(int, int) const { return nullptr; }
-void CSplitterWnd::SetRowInfo(int, int, int) {}
-void CSplitterWnd::GetRowInfo(int, int &cur, int &min) const { cur = min = 0; }
-void CSplitterWnd::RecalcLayout() {}
-void CSplitterWnd::SetActivePane(int, int, CWnd *) {}
 CPropertySheet::CPropertySheet(LPCTSTR, CWnd *, UINT) {}
 void CPropertySheet::AddPage(CPropertyPage *) {}
 INT_PTR CPropertySheet::DoModal() { AfxNotImplemented("Property sheets"); }
@@ -1635,17 +1921,21 @@ BOOL CDialog::Create(UINT id, CWnd *parent)
 
 INT_PTR CDialog::DoModal()
 {
+	m_ended = false;
 	if(!Create(m_templateID, m_pParentWnd))
 		return -1;
 	auto dialog = static_cast<QDialog *>(ToWidget(m_hWnd));
-	const int result = dialog->exec();
+	const int result = m_ended ? m_endResult : dialog->exec();  // Some dialogs already know the answer while they open
 	if(m_hWnd)
 		DestroyWindow();
 	return result;
 }
 
+void CDialog::NextDlgCtrl() const { ::SetFocus(::GetNextDlgTabItem(m_hWnd, ::GetFocus(), FALSE)); }
 void CDialog::EndDialog(int result)
 {
+	m_ended = true;
+	m_endResult = result;
 	if(IsWindow(m_hWnd))
 		static_cast<QDialog *>(ToWidget(m_hWnd))->done(result);
 }

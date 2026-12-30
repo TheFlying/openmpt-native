@@ -5,6 +5,8 @@
 
 #include "mfcqt.h"
 
+#include "Tests.h"
+
 #include "Mainfrm.h"
 #include "Moddoc.h"
 #include "TrackerSettings.h"
@@ -123,8 +125,8 @@ private:
 
 }  // namespace
 
-// The numbers are the ones of the physical keys (set 1), as on Windows. Linux adds 8.
-static void Key(QWidget *widget, int key, quint32 scanCode, Qt::KeyboardModifiers modifiers = Qt::NoModifier, const QString &text = {})
+// Linux adds 8 to the numbers of the keys
+void Key(QWidget *widget, int key, quint32 scanCode, Qt::KeyboardModifiers modifiers, const QString &text)
 {
 	QKeyEvent controlPress{QEvent::KeyPress, Qt::Key_Control, Qt::NoModifier, 29 + 8, 0, 0}, controlRelease{QEvent::KeyRelease, Qt::Key_Control, Qt::ControlModifier, 29 + 8, 0, 0};
 	if(modifiers & Qt::ControlModifier)
@@ -144,6 +146,7 @@ int PatternTest(CModDoc &modDoc)
 		Check(false, "message: " + text);
 		return IDCANCEL;
 	};
+	ClickTab("Patterns");
 	CViewPattern *view = nullptr;
 	for(POSITION pos = modDoc.GetFirstViewPosition(); pos && !view;)
 		view = dynamic_cast<CViewPattern *>(modDoc.GetNextView(pos));
@@ -259,8 +262,10 @@ int PlayTest(CModDoc &modDoc)
 		Check(false, "message: " + text);
 		return IDCANCEL;
 	};
-	POSITION pos = modDoc.GetFirstViewPosition();
-	auto view = pos ? dynamic_cast<CViewPattern *>(modDoc.GetNextView(pos)) : nullptr;
+	ClickTab("Patterns");
+	CViewPattern *view = nullptr;
+	for(POSITION pos = modDoc.GetFirstViewPosition(); pos && !view;)
+		view = dynamic_cast<CViewPattern *>(modDoc.GetNextView(pos));
 	Check(view != nullptr, "no pattern editor");
 	if(!view)
 		return 1;

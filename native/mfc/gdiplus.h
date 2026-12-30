@@ -18,6 +18,8 @@ public:
 private:
 	T *m_p = nullptr;
 };
+#include <vector>
+
 namespace Gdiplus
 {
 using ARGB = DWORD;
@@ -28,8 +30,23 @@ enum SmoothingMode { SmoothingModeHighQuality = 2, SmoothingModeNone = 3 };
 enum InterpolationMode { InterpolationModeHighQuality = 2, InterpolationModeNearestNeighbor = 5, InterpolationModeHighQualityBicubic = 7 };
 enum Unit { UnitPixel = 2 };
 enum ImageLockMode { ImageLockModeRead = 1 };
-struct Color { Color(BYTE a, BYTE r, BYTE g, BYTE b) : value{(DWORD(a) << 24) | (DWORD(r) << 16) | (DWORD(g) << 8) | b} {} Color(BYTE r, BYTE g, BYTE b) : value{0xFF000000u | (DWORD(r) << 16) | (DWORD(g) << 8) | b} {} ARGB value; };
+struct Color { Color() = default; Color(BYTE a, BYTE r, BYTE g, BYTE b) : value{(DWORD(a) << 24) | (DWORD(r) << 16) | (DWORD(g) << 8) | b} {} Color(BYTE r, BYTE g, BYTE b) : value{0xFF000000u | (DWORD(r) << 16) | (DWORD(g) << 8) | b} {} DWORD value = 0xFF000000u; };
 struct Point { INT X = 0, Y = 0; };
+struct PointF { REAL X = 0, Y = 0; };
+enum LineJoin { LineJoinMiter = 0, LineJoinBevel = 1 };
+class Pen
+{
+public:
+	explicit Pen(const Color &color, REAL width = 1) : m_color{color.value}, m_width{width} {}
+	void SetColor(const Color &color) { m_color = color.value; }
+	void SetLineJoin(LineJoin join) { m_join = join; }
+	void SetDashPattern(const REAL *dashes, INT count) { m_dashes.assign(dashes, dashes + count); }
+	ARGB m_color;
+	REAL m_width;
+	LineJoin m_join = LineJoinMiter;
+	std::vector<REAL> m_dashes;
+};
+class SolidBrush { public: explicit SolidBrush(const Color &color) : m_color{color.value} {} ARGB m_color; };
 struct Size { INT Width = 0, Height = 0; };
 struct Rect { Rect(Point p, Size s) : X{p.X}, Y{p.Y}, Width{s.Width}, Height{s.Height} {} Rect(int x, int y, int w, int h) : X{x}, Y{y}, Width{w}, Height{h} {} INT X, Y, Width, Height; };
 struct BitmapData { UINT Width, Height; INT Stride, PixelFormat; void *Scan0; UINT_PTR Reserved; };
@@ -60,6 +77,10 @@ public:
 	void SetSmoothingMode(SmoothingMode mode);
 	void SetInterpolationMode(InterpolationMode mode);
 	Status Clear(const Color &color);
+	Status DrawLine(const Pen *pen, REAL x1, REAL y1, REAL x2, REAL y2);
+	Status DrawLines(const Pen *pen, const PointF *points, INT count);
+	Status DrawRectangle(const Pen *pen, REAL x, REAL y, REAL w, REAL h);
+	Status FillRectangle(const SolidBrush *brush, int x, int y, int w, int h);
 	Status DrawImage(Image *image, int x, int y);
 	Status DrawImage(Image *image, int x, int y, int w, int h);
 	Status DrawImage(Image *image, const Rect &dest, int x, int y, int w, int h, Unit unit);

@@ -4,6 +4,7 @@
 #include "DialogTemplate.h"
 #include "afxwin.h"
 
+#include <QElapsedTimer>
 #include <QAbstractScrollArea>
 #include <QDialog>
 #include <QFont>
@@ -15,6 +16,7 @@
 #include <functional>
 #include <map>
 
+class QHelpEvent;
 class QKeyEvent;
 class QLineEdit;
 class QMenu;
@@ -87,13 +89,17 @@ public:
 	void PaintNow();
 	void UpdateSize();
 	void Changed(const QRect &rect);  // Something was drawn to the picture
+	void FrameChanged(const QRect &rect);
 	void ScrollArea(int dx, int dy, const QRect &rect);
+	void UpdateFrame();  // Asks the program how much space it needs around the client area, for example for a strip with buttons
 
 	QImage m_picture;
+	QImage m_framePicture;  // Of the entire window, only used outside of the client area
 	QRegion m_update;  // Has to be drawn by WM_PAINT
 	bool m_erase = false;
 
 protected:
+	bool event(QEvent *event) override;
 	bool viewportEvent(QEvent *event) override;
 	void paintEvent(QPaintEvent *event) override;
 	void scrollContentsBy(int, int) override {}
@@ -102,7 +108,9 @@ protected:
 
 private:
 	void MouseMessage(UINT message, QMouseEvent *event, WPARAM extra = 0);
+	bool FrameMessage(UINT message, QMouseEvent *event);
 	bool m_inPaintEvent = false;
+	QMargins m_margins;
 };
 
 // Two buttons that change the number in the preceding control
@@ -113,6 +121,10 @@ public:
 	void SetPos(int pos);
 	int m_min = 0, m_max = 100, m_pos = 0;
 	QWidget *m_buddy = nullptr;
+	std::vector<UDACCEL> m_accel{{0, 1}, {2, 5}, {5, 20}};  // Bigger steps while a button is held, as on Windows
+
+private:
+	QElapsedTimer m_held;
 };
 
 class NativeDialog : public QDialog
@@ -123,6 +135,15 @@ public:
 };
 ControlHost *CreateNativeControl(const DialogControl &control, QWidget *parent);  // Position and size are left to the caller
 QFont DialogFont();
+
+// panels.cpp
+LRESULT NotifyControl(ControlHost *host, NMHDR &header, int code);  // Sends WM_NOTIFY to the parent
+QWidget *CreateList(QWidget *parent, DWORD style);
+QWidget *CreateTabs(QWidget *parent);
+QWidget *CreateToolBar(QWidget *parent);
+QWidget *CreateOwnerDrawButton(QWidget *parent);
+bool ShowTip(ControlHost *host, QHelpEvent *event);  // Asks the program for the text
+QImage ImageOf(HIMAGELIST list, int index);
 
 struct DeviceContext
 {
@@ -141,6 +162,7 @@ struct DeviceContext
 	std::vector<State> saved;
 	QImage *target = nullptr;
 	MfcWidget *widget = nullptr;
+	bool frame = false;  // Coordinates are relative to the window instead of the client area
 	QRect changed;
 
 	DeviceContext();
@@ -154,7 +176,7 @@ QImage *ToImage(HBITMAP bitmap);
 // Menus are kept as plain data and shown with Qt
 struct HMENU__
 {
-	struct Item { UINT flags = 0, id = 0; HMENU popup = nullptr; std::wstring text; };
+	struct Item { UINT flags = 0, id = 0; HMENU popup = nullptr; std::wstring text; bool isDefault = false; };
 	std::vector<Item> items;
 	std::vector<QMenuBar *> bars;
 	std::unique_ptr<CMenu> wrapper;

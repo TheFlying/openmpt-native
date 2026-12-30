@@ -12,6 +12,7 @@ find_package(Qt6 REQUIRED COMPONENTS Widgets Test)
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(CODECS REQUIRED IMPORTED_TARGET zlib libmpg123 ogg vorbis vorbisfile)
+pkg_check_modules(TBB REQUIRED IMPORTED_TARGET tbb)  # Parallel algorithms of the C++ library
 pkg_check_modules(PULSE REQUIRED IMPORTED_TARGET libpulse libpulse-simple)
 
 get_filename_component(ROOT ${CMAKE_CURRENT_SOURCE_DIR} DIRECTORY)
@@ -32,30 +33,33 @@ add_custom_target(adapt COMMAND ${ADAPT} VERBATIM)
 
 # Engine, original
 file(GLOB ENGINE ${ROOT}/common/*.cpp ${ROOT}/soundlib/*.cpp ${ROOT}/soundlib/plugins/*.cpp ${ROOT}/soundlib/plugins/dmo/*.cpp
-	${ROOT}/sounddsp/*.cpp ${ROOT}/unarchiver/*.cpp ${ROOT}/misc/*.cpp ${ROOT}/src/openmpt/*/*.cpp ${ROOT}/tracklib/*.cpp)
+	${ROOT}/sounddsp/*.cpp ${ROOT}/unarchiver/*.cpp ${ROOT}/misc/*.cpp ${ROOT}/src/openmpt/*/*.cpp ${ROOT}/tracklib/*.cpp
+	${ROOT}/include/pitch-detection/src/*.cpp)
 
 # User interface, original
-set(TRACKER AppendModule.cpp CDecimalSupport.cpp CImageListEx.cpp CommandSet.cpp DialogBase.cpp Draw_pat.cpp EffectInfo.cpp Globals.cpp HighDPISupport.cpp Image.cpp InputHandler.cpp
+set(TRACKER Mpdlgs.cpp Mod2wave.cpp OPLInstrDlg.cpp PlugNotFoundDlg.cpp CloseMainDialog.cpp Autotune.cpp CleanupSong.cpp MoveFXSlotDialog.cpp SampleGenerator.cpp SampleTrimmer.cpp ScaleEnvPointsDlg.cpp tuningRatioMapWnd.cpp
+	view_com.cpp VSTEditor.cpp SampleEditorDialogs.cpp SampleConfigDlg.cpp MIDIMacroDialog.cpp Ctrl_com.cpp Ctrl_gen.cpp Ctrl_ins.cpp Ctrl_pat.cpp Ctrl_smp.cpp ColorPickerButton.cpp View_gen.cpp
+	AppendModule.cpp CDecimalSupport.cpp CImageListEx.cpp CommandSet.cpp DialogBase.cpp Draw_pat.cpp EffectInfo.cpp Globals.cpp HighDPISupport.cpp Image.cpp InputHandler.cpp
 	PatternClipboard.cpp
-	PatternEditorDialogs.cpp PatternFont.cpp PatternGotoDialog.cpp PluginComboBox.cpp PSRatioCalc.cpp ProgressDialog.cpp Reporting.cpp Settings.cpp Mainbar.cpp MidiTransformer.cpp ModDocTemplate.cpp MPTHacks.cpp
+	PatternEditorDialogs.cpp PatternFont.cpp PatternGotoDialog.cpp PluginComboBox.cpp Childfrm.cpp PSRatioCalc.cpp ProgressDialog.cpp Reporting.cpp Settings.cpp Mainbar.cpp MidiTransformer.cpp ModDocTemplate.cpp MPTHacks.cpp
 	ModConvert.cpp Modedit.cpp MIDIMapping.cpp PatternFindReplace.cpp MPTrackUtil.cpp EffectVis.cpp
 	StreamEncoderSettings.cpp Undo.cpp View_pat.cpp VstPresets.cpp)
 list(TRANSFORM TRACKER PREPEND ${ROOT}/mptrack/)
 
-set(NATIVE mfc/gdiqt.cpp mfc/mfcqt.cpp mfc/NativeDialog.cpp mfc/trackercompat.cpp mfc/win32qt.cpp)
+set(NATIVE mfc/gdiqt.cpp mfc/lists.cpp mfc/mfcqt.cpp mfc/NativeDialog.cpp mfc/panels.cpp mfc/trackercompat.cpp mfc/win32qt.cpp)
 
 add_library(engine STATIC ${ENGINE})
 add_library(tracker OBJECT ${TRACKER} ${ADAPTED_SOURCES})
-add_executable(openmpt-native $<TARGET_OBJECTS:tracker> ${RESOURCES} ${NATIVE} app/main.cpp app/AppNative.cpp app/NotPorted.cpp app/PatternControls.cpp app/PatternTest.cpp)
+add_executable(openmpt-native $<TARGET_OBJECTS:tracker> ${RESOURCES} ${NATIVE} app/main.cpp app/AppNative.cpp app/NotPorted.cpp app/PanelTest.cpp app/PatternTest.cpp)
 target_link_libraries(openmpt-native PRIVATE engine Qt6::Widgets Qt6::Test)
 
 foreach(target engine tracker openmpt-native)
 	add_dependencies(${target} adapt)
 	target_compile_definitions(${target} PRIVATE MODPLUG_TRACKER MPT_WITH_MFC MPT_WITH_ZLIB MPT_WITH_MPG123 MPT_WITH_OGG MPT_WITH_VORBIS MPT_WITH_VORBISFILE
 		MPT_WITH_PULSEAUDIO MPT_WITH_PULSEAUDIOSIMPLE)
-	target_include_directories(${target} PRIVATE ${ADAPTED} mfc ${ROOT} ${ROOT}/src ${ROOT}/common ${ROOT}/soundlib ${ROOT}/mptrack ${ROOT}/include ${ROOT}/include/SignalsmithStretch)
+	target_include_directories(${target} PRIVATE ${ADAPTED} mfc ${ROOT} ${ROOT}/src ${ROOT}/common ${ROOT}/soundlib ${ROOT}/mptrack ${ROOT}/include ${ROOT}/include/SignalsmithStretch ${ROOT}/include/pitch-detection/include)
 	target_compile_options(${target} PRIVATE -Wno-changes-meaning -fno-strict-aliasing)
-	target_link_libraries(${target} PRIVATE PkgConfig::CODECS PkgConfig::PULSE)
+	target_link_libraries(${target} PRIVATE PkgConfig::CODECS PkgConfig::PULSE PkgConfig::TBB)
 endforeach()
 target_precompile_headers(engine PRIVATE mfc/stdafx.h)
 target_precompile_headers(tracker PRIVATE mfc/stdafx.h)
@@ -67,8 +71,10 @@ set(SONG ${CMAKE_CURRENT_BINARY_DIR}/song.mod)
 add_test(NAME song COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/test/make_song.py ${SONG} ${SONG}.txt)
 add_test(NAME dialog COMMAND openmpt-native --selftest ${ROOT}/test/test.xm)
 add_test(NAME patterns COMMAND openmpt-native --patterntest ${SONG})
-set_tests_properties(dialog patterns PROPERTIES FIXTURES_REQUIRED song
-	ENVIRONMENT "QT_QPA_PLATFORM=offscreen;XDG_CONFIG_HOME=${CMAKE_CURRENT_BINARY_DIR}/testconfig;XDG_DATA_HOME=${CMAKE_CURRENT_BINARY_DIR}/testconfig")
+add_test(NAME panel_samples COMMAND openmpt-native --paneltest ${SONG})
+add_test(NAME panel_instruments COMMAND openmpt-native --paneltest ${ROOT}/test/test.xm)
+set_tests_properties(dialog patterns panel_samples panel_instruments PROPERTIES FIXTURES_REQUIRED song
+	ENVIRONMENT "QT_QPA_PLATFORM=offscreen;PULSE_SERVER=none:;XDG_CONFIG_HOME=${CMAKE_CURRENT_BINARY_DIR}/testconfig;XDG_DATA_HOME=${CMAKE_CURRENT_BINARY_DIR}/testconfig")
 set_tests_properties(song PROPERTIES FIXTURES_SETUP song)
 set_tests_properties(dialog PROPERTIES RESOURCE_LOCK config)
-set_tests_properties(patterns PROPERTIES RESOURCE_LOCK config)
+set_tests_properties(patterns panel_samples panel_instruments PROPERTIES RESOURCE_LOCK config)

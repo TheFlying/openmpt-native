@@ -5,6 +5,7 @@
 
 #include <QApplication>
 #include <QFontDatabase>
+#include <set>
 #include <QFontMetrics>
 #include <QPainter>
 #include <QPainterPath>
@@ -91,6 +92,14 @@ HBRUSH CreateSolidBrush(COLORREF color) { auto b = new BrushObject; b->color = c
 HFONT CreateFontIndirect(const LOGFONT *font) { auto f = new FontObject; f->font = *font; return f; }
 HRGN CreateRectRgn(int left, int top, int right, int bottom) { auto r = new RegionObject; r->rect = {left, top, right, bottom}; return r; }
 
+HBITMAP CreateBitmap(int width, int height, UINT, UINT bitsPerPixel, const void *bits)
+{
+	if(bitsPerPixel != 32)
+		AfxNotImplemented("CreateBitmap");
+	auto bitmap = new BitmapObject;
+	bitmap->image = std::make_shared<QImage>(QImage{static_cast<const uchar *>(bits), width, height, width * 4, QImage::Format_RGB32}.convertToFormat(QImage::Format_ARGB32));
+	return bitmap;
+}
 HBITMAP CreateCompatibleBitmap(HDC, int width, int height)
 {
 	auto image = std::make_shared<QImage>(std::max(width, 1), std::max(height, 1), QImage::Format_ARGB32);
@@ -219,12 +228,24 @@ HDC GetDC(HWND hwnd)
 	dc->target = dc->widget ? &dc->widget->m_picture : ToImage(DefaultBitmap());
 	return dc;
 }
-HDC GetWindowDC(HWND hwnd) { return GetDC(hwnd); }
+HDC GetWindowDC(HWND hwnd)
+{
+	HDC dc = GetDC(hwnd);
+	if(dc->widget)
+	{
+		dc->widget->UpdateFrame();
+		dc->target = &dc->widget->m_framePicture;
+		dc->frame = true;
+	}
+	return dc;
+}
 int ReleaseDC(HWND, HDC dc)
 {
 	if(!dc)
 		return 0;
-	if(dc->widget)
+	if(dc->widget && dc->frame)
+		dc->widget->FrameChanged(dc->changed);
+	else if(dc->widget)
 		dc->widget->Changed(dc->changed);
 	delete dc;
 	return 1;
@@ -576,6 +597,17 @@ BOOL Polyline(HDC dc, const POINT *points, int count)
 	dc->s.pos = pos;
 	return TRUE;
 }
+BOOL Polygon(HDC dc, const POINT *points, int count)
+{
+	QPolygon polygon;
+	for(int i = 0; i < count; i++)
+		polygon << QPoint{points[i].x, points[i].y};
+	Painter painter{dc, polygon.boundingRect().adjusted(-1, -1, 1, 1)};
+	painter.p.setPen(ToQPen(dc));
+	painter.p.setBrush(dc->s.brush->null ? QBrush{Qt::NoBrush} : QBrush{QColor{Rgb(BrushColor(dc, dc->s.brush))}});
+	painter.p.drawPolygon(polygon);
+	return TRUE;
+}
 static BOOL Shape(HDC dc, int l, int t, int r, int b, bool ellipse)
 {
 	const QRect rect{l, t, r - l, b - t};
@@ -812,9 +844,11 @@ BOOL SubtractRect(RECT *out, const RECT *a, const RECT *b)
 
 struct HIMAGELIST__ { int cx = 0, cy = 0; std::vector<QImage> images; };
 
+// Controls keep using the handle of a list, even when the program has deleted it
+static std::set<HIMAGELIST> &g_imageLists = *new std::set<HIMAGELIST>;
 CImageList::~CImageList() { DeleteImageList(); }
-BOOL CImageList::Create(int cx, int cy, UINT, int, int) { DeleteImageList(); m_hImageList = new HIMAGELIST__{cx, cy, {}}; return TRUE; }
-BOOL CImageList::DeleteImageList() { delete std::exchange(m_hImageList, nullptr); return TRUE; }
+BOOL CImageList::Create(int cx, int cy, UINT, int, int) { DeleteImageList(); g_imageLists.insert(m_hImageList = new HIMAGELIST__{cx, cy, {}}); return TRUE; }
+BOOL CImageList::DeleteImageList() { g_imageLists.erase(m_hImageList); delete std::exchange(m_hImageList, nullptr); return TRUE; }
 static int AddImages(HIMAGELIST list, const QImage &source)
 {
 	const int first = static_cast<int>(list->images.size());
@@ -857,6 +891,7 @@ BOOL CImageList::Draw(CDC *dc, int index, POINT pt, UINT)
 	painter.p.drawImage(pt.x, pt.y, image);
 	return TRUE;
 }
+QImage ImageOf(HIMAGELIST list, int index) { return g_imageLists.contains(list) && index >= 0 && static_cast<size_t>(index) < list->images.size() ? list->images[static_cast<size_t>(index)] : QImage{}; }
 BOOL ImageList_RemoveAll(HIMAGELIST list) { if(list) list->images.clear(); return TRUE; }
 BOOL ImageList_SetIconSize(HIMAGELIST list, int cx, int cy) { if(list) *list = {cx, cy, {}}; return TRUE; }
 
@@ -918,6 +953,40 @@ Status Graphics::Clear(const Color &color)
 	return Ok;
 }
 Status Graphics::DrawImage(Image *image, int x, int y) { return DrawImage(image, x, y, static_cast<int>(image->GetWidth()), static_cast<int>(image->GetHeight())); }
+static QPen ToQPen(const Pen &pen)
+{
+	QPen p{QColor::fromRgba(pen.m_color), pen.m_width, Qt::SolidLine, Qt::FlatCap, pen.m_join == LineJoinBevel ? Qt::BevelJoin : Qt::MiterJoin};
+	if(!pen.m_dashes.empty())
+		p.setDashPattern(QList<qreal>{pen.m_dashes.begin(), pen.m_dashes.end()});
+	return p;
+}
+Status Graphics::DrawLine(const Pen *pen, REAL x1, REAL y1, REAL x2, REAL y2)
+{
+	P(m_painter).setPen(ToQPen(*pen));
+	P(m_painter).drawLine(QPointF{x1, y1}, QPointF{x2, y2});
+	return Ok;
+}
+Status Graphics::DrawLines(const Pen *pen, const PointF *points, INT count)
+{
+	QPolygonF line;
+	for(INT i = 0; i < count; i++)
+		line << QPointF{points[i].X, points[i].Y};
+	P(m_painter).setPen(ToQPen(*pen));
+	P(m_painter).drawPolyline(line);
+	return Ok;
+}
+Status Graphics::DrawRectangle(const Pen *pen, REAL x, REAL y, REAL w, REAL h)
+{
+	P(m_painter).setPen(ToQPen(*pen));
+	P(m_painter).setBrush(Qt::NoBrush);
+	P(m_painter).drawRect(QRectF{x, y, w, h});
+	return Ok;
+}
+Status Graphics::FillRectangle(const SolidBrush *brush, int x, int y, int w, int h)
+{
+	P(m_painter).fillRect(QRect{x, y, w, h}, QColor::fromRgba(brush->m_color));
+	return Ok;
+}
 Status Graphics::DrawImage(Image *image, int x, int y, int w, int h) { P(m_painter).drawImage(QRect{x, y, w, h}, *Picture(*image)); return Ok; }
 Status Graphics::DrawImage(Image *image, const Rect &d, int x, int y, int w, int h, Unit) { P(m_painter).drawImage(QRect{d.X, d.Y, d.Width, d.Height}, *Picture(*image), QRect{x, y, w, h}); return Ok; }
 }  // namespace Gdiplus

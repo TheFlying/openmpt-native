@@ -85,12 +85,15 @@ inline int GetProcessArchitecture() { return 0; }
 inline mpt::ustring Name(int) { return U_("amd64"); }
 }
 
-namespace String
-{
 template <size_t N> auto ReadWinBuf(const wchar_t (&buf)[N]) { return mpt::StringBufRefImpl<std::wstring, const wchar_t>(buf, N); }
 template <size_t N> auto WriteWinBuf(wchar_t (&buf)[N]) { return mpt::StringBufRefImpl<std::wstring, wchar_t>(buf, N); }
 inline auto ReadWinBuf(const wchar_t *buf, size_t size) { return mpt::StringBufRefImpl<std::wstring, const wchar_t>(buf, size); }
 inline auto WriteWinBuf(wchar_t *buf, size_t size) { return mpt::StringBufRefImpl<std::wstring, wchar_t>(buf, size); }
+
+namespace String
+{
+using mpt::ReadWinBuf;
+using mpt::WriteWinBuf;
 using mpt::ReadCStringBuf;
 using mpt::WriteCStringBuf;
 }  // namespace String

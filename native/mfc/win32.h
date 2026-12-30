@@ -185,6 +185,8 @@ struct WINDOWPOS { HWND hwnd, hwndInsertAfter; int x, y, cx, cy; UINT flags; };
 struct NCCALCSIZE_PARAMS { RECT rgrc[3]; WINDOWPOS *lppos; };
 struct CREATESTRUCT { LPVOID lpCreateParams; HINSTANCE hInstance; HMENU hMenu; HWND hwndParent; int cy, cx, y, x; LONG style; LPCTSTR lpszName, lpszClass; DWORD dwExStyle; };
 using LPCREATESTRUCT = CREATESTRUCT *;
+struct COMBOBOXEXITEM { UINT mask; INT_PTR iItem; LPTSTR pszText; int cchTextMax, iImage, iSelectedImage, iOverlay, iIndent; LPARAM lParam; };
+struct UDACCEL { UINT nSec, nInc; };
 struct DRAWITEMSTRUCT { UINT CtlType, CtlID, itemID, itemAction, itemState; HWND hwndItem; HDC hDC; RECT rcItem; ULONG_PTR itemData; };
 using LPDRAWITEMSTRUCT = DRAWITEMSTRUCT *;
 struct MEASUREITEMSTRUCT { UINT CtlType, CtlID, itemID, itemWidth, itemHeight; ULONG_PTR itemData; };
@@ -192,6 +194,11 @@ using LPMEASUREITEMSTRUCT = MEASUREITEMSTRUCT *;
 struct TCITEM { UINT mask; DWORD dwState, dwStateMask; LPTSTR pszText; int cchTextMax, iImage; LPARAM lParam; };
 using TC_ITEM = TCITEM;
 struct LVITEM { UINT mask; int iItem, iSubItem; UINT state, stateMask; LPTSTR pszText; int cchTextMax, iImage; LPARAM lParam; int iIndent; };
+using LV_ITEM = LVITEM;
+struct NMLVDISPINFO { NMHDR hdr; LVITEM item; };
+using LV_DISPINFO = NMLVDISPINFO;
+struct NMCUSTOMDRAW { NMHDR hdr; DWORD dwDrawStage; HDC hdc; RECT rc; DWORD_PTR dwItemSpec; UINT uItemState; LPARAM lItemlParam; };
+struct NMLVCUSTOMDRAW { NMCUSTOMDRAW nmcd; COLORREF clrText, clrTextBk; int iSubItem; };
 struct TVITEM { UINT mask; HTREEITEM hItem; UINT state, stateMask; LPTSTR pszText; int cchTextMax, iImage, iSelectedImage, cChildren; LPARAM lParam; };
 struct NMITEMACTIVATE { NMHDR hdr; int iItem, iSubItem; UINT uNewState, uOldState, uChanged; POINT ptAction; LPARAM lParam; UINT uKeyFlags; };
 struct TBBUTTON { int iBitmap, idCommand; BYTE fsState, fsStyle; DWORD_PTR dwData; INT_PTR iString; };
@@ -233,6 +240,7 @@ using TIMERPROC = void (*)(HWND, UINT, UINT_PTR, DWORD);
 // Windows
 
 LRESULT SendMessage(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam);
+inline LRESULT SendMessageW(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam) { return SendMessage(hwnd, message, wParam, lParam); }
 BOOL PostMessage(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam);
 BOOL SendNotifyMessage(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam);
 BOOL PeekMessage(MSG *msg, HWND hwnd, UINT first, UINT last, UINT remove);
@@ -262,6 +270,7 @@ HWND GetDlgItem(HWND hwnd, int id);
 int GetDlgCtrlID(HWND hwnd);
 HWND GetNextDlgTabItem(HWND dialog, HWND ctrl, BOOL previous);
 BOOL ShowWindow(HWND hwnd, int cmd);
+BOOL EnumChildWindows(HWND parent, BOOL (*proc)(HWND, LPARAM), LPARAM param);
 BOOL EnableWindow(HWND hwnd, BOOL enable);
 BOOL DestroyWindow(HWND hwnd);
 BOOL SetWindowPos(HWND hwnd, HWND after, int x, int y, int cx, int cy, UINT flags);
@@ -328,6 +337,7 @@ LRESULT CallNextHookEx(HHOOK hook, int code, WPARAM wParam, LPARAM lParam);
 HMENU CreateMenu();
 HMENU CreatePopupMenu();
 BOOL DestroyMenu(HMENU menu);
+BOOL SetMenuDefaultItem(HMENU menu, UINT item, UINT byPosition);
 BOOL AppendMenu(HMENU menu, UINT flags, UINT_PTR id, LPCTSTR text);
 inline BOOL AppendMenuW(HMENU menu, UINT flags, UINT_PTR id, LPCTSTR text) { return AppendMenu(menu, flags, id, text); }
 BOOL InsertMenu(HMENU menu, UINT pos, UINT flags, UINT_PTR id, LPCTSTR text);
@@ -362,6 +372,7 @@ int GetObject(HGDIOBJ object, int size, void *out);
 HPEN CreatePen(int style, int width, COLORREF color);
 HBRUSH CreateSolidBrush(COLORREF color);
 HFONT CreateFontIndirect(const LOGFONT *font);
+HBITMAP CreateBitmap(int width, int height, UINT planes, UINT bitsPerPixel, const void *bits);
 HBITMAP CreateCompatibleBitmap(HDC dc, int width, int height);
 HBITMAP CreateDIBSection(HDC dc, const BITMAPINFO *info, UINT usage, void **bits, HANDLE section, DWORD offset);
 HRGN CreateRectRgn(int left, int top, int right, int bottom);
@@ -380,6 +391,7 @@ int GetClipBox(HDC dc, RECT *rect);
 BOOL RectVisible(HDC dc, const RECT *rect);
 BOOL MoveToEx(HDC dc, int x, int y, POINT *old);
 BOOL LineTo(HDC dc, int x, int y);
+BOOL Polygon(HDC dc, const POINT *points, int count);
 BOOL Polyline(HDC dc, const POINT *points, int count);
 BOOL Rectangle(HDC dc, int left, int top, int right, int bottom);
 BOOL Ellipse(HDC dc, int left, int top, int right, int bottom);
@@ -537,6 +549,15 @@ void NotifyWinEvent(DWORD event, HWND hwnd, LONG object, LONG child);
 #define _CVTBUFSIZE (309 + 40)
 using errno_t = int;
 inline int _tcsicmp(const TCHAR *a, const TCHAR *b) { return ::wcscasecmp(a, b); }
+double _tcstod(const TCHAR *str, TCHAR **end);
+inline int _ttoi(const TCHAR *s) { return static_cast<int>(::wcstol(s, nullptr, 10)); }
+inline double _tstof(const TCHAR *s) { return _tcstod(s, nullptr); }
+// All uses in OpenMPT write into arrays
+template <size_t N, typename... Args>
+int _stprintf(TCHAR (&buffer)[N], const TCHAR *format, Args... args) { return ::swprintf(buffer, N, format, args...); }
+inline TCHAR *_tcscpy(TCHAR *d, const TCHAR *s) { return ::wcscpy(d, s); }
+inline HRESULT EnableThemeDialogTexture(HWND, DWORD) { return 0; }
+using LPINT = int *;
 inline TCHAR *_tcscat(TCHAR *d, const TCHAR *s) { return ::wcscat(d, s); }
 inline void InitCommonControls() {}
 inline HRESULT ResultFromScode(HRESULT hr) { return hr; }

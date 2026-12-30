@@ -17,15 +17,17 @@ not ported yet. The build stops if one of them no longer fits.
 ## State
 
 Works: the main window with the original menus and status bar, opening modules,
-the pattern editor (display, cursor, note entry, undo, mouse, scrolling),
+the General, Patterns, Samples, Instruments and Comments tabs with their
+original upper and lower halves, among them the order list, the pattern editor,
+the sample editor, the envelope editor and the sample map,
 playback through OpenMPT's own PulseAudio output (also works with PipeWire),
 the time-stretch calculator, light and dark mode.
 
 Not there yet:
 
-* The tool bar, the tree on the left and the panel above the pattern editor.
-  `app/PatternControls.cpp` stands in for that panel without showing anything.
-* The General, Samples, Instruments and Comments tabs.
+* The main tool bar and the tree on the left.
+* The tabs are complete, but only their main functions have been tested.
+  Commands that open a dialog which is not ported yet show a message instead.
 * MIDI, plugin editors, most settings pages, autosave, resizable dialogs, the
   start screen and the crash handler. `app/NotPorted.cpp` lists the missing
   functions; reaching one shows a message instead of doing anything.
@@ -38,7 +40,7 @@ mptrack.ini), so the normal colours are not changed.
 ## Build
 
 Needs Qt 6, CMake, Python 3 and the development files of zlib, libmpg123, ogg,
-vorbis and libpulse. In the repository root:
+vorbis, libpulse and oneTBB. In the repository root:
 
     make
     cmake -S native -B native/build

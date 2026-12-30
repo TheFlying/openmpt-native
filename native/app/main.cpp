@@ -21,6 +21,8 @@
 
 #include <cstdio>
 
+#include "Tests.h"
+
 OPENMPT_NAMESPACE_BEGIN
 
 static QLineEdit *Edit(int id)
@@ -69,8 +71,6 @@ static int SelfTest(CSoundFile &sndFile, SAMPLEINDEX smp, CPSRatioCalc &dlg)
 static bool g_dark = false;
 bool NativeDarkMode() { return g_dark; }
 
-int PatternTest(CModDoc &modDoc);
-int PlayTest(CModDoc &modDoc);
 
 static CModDoc *FirstDocument()
 {
@@ -146,6 +146,8 @@ int main(int argc, char **argv)
 				"  --render-all <folder>   Save pictures of all dialog layouts and exit\n"
 				"  --selftest <module>     Operate the time-stretch calculator and check its results\n"
 				"  --patterntest <module>  Operate the pattern editor and check what it shows\n"
+				"  --paneltest <module>    Operate the tabs above the lower half of the window\n"
+				"  --pictures <folder>     Save pictures during --paneltest\n"
 				"  --playtest <module>     Play the module for a few seconds (audible)\n", argv[0]);
 			return 0;
 		} else if(arg == "--dark")
@@ -154,6 +156,10 @@ int main(int argc, char **argv)
 			test = DialogTest;
 		else if(arg == "--patterntest")
 			test = PatternTest;
+		else if(arg == "--paneltest")
+			test = PanelTest;
+		else if(arg == "--pictures" && i + 1 < argc)
+			g_pictureFolder = QFile::decodeName(absolute(argv[++i]));
 		else if(arg == "--playtest")
 			test = PlayTest;
 		else if(arg == "--picture" && i + 1 < argc)
