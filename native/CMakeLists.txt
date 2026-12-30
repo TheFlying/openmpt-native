@@ -60,7 +60,7 @@ set(NATIVE mfc/gdiqt.cpp mfc/lists.cpp mfc/mfcqt.cpp mfc/NativeDialog.cpp mfc/pa
 add_library(engine STATIC ${ENGINE})
 add_library(tracker OBJECT ${TRACKER} ${ADAPTED_SOURCES})
 add_executable(openmpt-native $<TARGET_OBJECTS:tracker> ${RESOURCES} ${NATIVE} app/main.cpp app/AppNative.cpp app/NotPorted.cpp)
-target_link_libraries(openmpt-native PRIVATE engine Qt6::Widgets)
+target_link_libraries(openmpt-native PRIVATE engine Qt6::Widgets atomic)
 if(NATIVE_TESTS)
 	find_package(Qt6 REQUIRED COMPONENTS Test)
 	target_sources(openmpt-native PRIVATE app/BarTest.cpp app/MidiTest.cpp app/BankTest.cpp app/ExportTest.cpp app/PanelTest.cpp app/PatternTest.cpp app/SettingsTest.cpp)

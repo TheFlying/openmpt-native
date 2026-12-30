@@ -1806,7 +1806,12 @@ HICON GetFolderIcon(LPCTSTR path)
 }
 BOOL PathMatchSpec(LPCTSTR file, LPCTSTR pattern)
 {
-	const QRegularExpression expression{QRegularExpression::wildcardToRegularExpression(FromWide(pattern), QRegularExpression::NonPathWildcardConversion), QRegularExpression::CaseInsensitiveOption};
+#if QT_VERSION >= QT_VERSION_CHECK(6, 5, 0)
+	const QString regex = QRegularExpression::wildcardToRegularExpression(FromWide(pattern), QRegularExpression::NonPathWildcardConversion);
+#else
+	const QString regex = QRegularExpression::wildcardToRegularExpression(FromWide(pattern));
+#endif
+	const QRegularExpression expression{regex, QRegularExpression::CaseInsensitiveOption};
 	return expression.match(FromWide(file)).hasMatch();
 }
 

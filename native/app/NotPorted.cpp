@@ -63,3 +63,7 @@ extern "C" void *const np_vtable32[128] __asm__("_ZTV15CFindReplaceTab");
 void *const np_vtable32[128]{};
 extern "C" void *const np_vtable33[128] __asm__("_ZTV9CAboutDlg");
 void *const np_vtable33[128]{};
+[[noreturn]] void np_30() __asm__("_ZN18CAbstractVstEditor9SetupMenuEb");
+void np_30() { AfxNotImplemented("CAbstractVstEditor::SetupMenu"); }
+extern "C" void *const np_vtable34[128] __asm__("_ZTV13QuickStartDlg");
+void *const np_vtable34[128]{};
