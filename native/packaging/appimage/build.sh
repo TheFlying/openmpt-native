@@ -15,8 +15,10 @@ X
 plugins=$(qmake6 -query QT_INSTALL_PLUGINS)
 mkdir -p "$app/usr/plugins" "$app/usr/lib"
 cp -r "$plugins/wayland-shell-integration" "$plugins/wayland-decoration-client" "$app/usr/plugins/"
-# Qt needs this one, but not every desktop has it
-cp -L "$(ldconfig -p | awk '$1 == "libOpenGL.so.0" {print $NF; exit}')" "$app/usr/lib/"
+# linuxdeploy expects these on every desktop, but not all have them
+for library in libOpenGL.so.0 libgpg-error.so.0; do
+	cp -L "$(ldconfig -p | awk -v name="$library" '$1 == name {print $NF; exit}')" "$app/usr/lib/"
+done
 
 export QMAKE=/usr/bin/qmake6 NO_STRIP=1 EXTRA_PLATFORM_PLUGINS="libqwayland-generic.so;libqoffscreen.so"
 linuxdeploy --appdir "$app" --deploy-deps-only "$app/usr/lib/openmpt-linux" --deploy-deps-only "$app/usr/plugins/wayland-shell-integration" \
