@@ -16,7 +16,8 @@ not ported yet. The build stops if one of them no longer fits.
 
 ## State
 
-Works: the main window with the original menus and status bar, opening modules,
+Works: the main window with the original menus, tool bar and status bar, the
+tree with the songs and the instrument library, opening modules,
 the General, Patterns, Samples, Instruments and Comments tabs with their
 original upper and lower halves, among them the order list, the pattern editor,
 the sample editor, the envelope editor and the sample map,
@@ -25,12 +26,13 @@ the time-stretch calculator, light and dark mode.
 
 Not there yet:
 
-* The main tool bar and the tree on the left.
 * The tabs are complete, but only their main functions have been tested.
   Commands that open a dialog which is not ported yet show a message instead.
 * MIDI, plugin editors, most settings pages, autosave, resizable dialogs, the
   start screen and the crash handler. `app/NotPorted.cpp` lists the missing
   functions; reaching one shows a message instead of doing anything.
+* The instrument library lists mounted folders instead of drives. Sound banks
+  (DLS, SF2) in the tree have not been tested.
 * Fractional display scaling has not been tested.
 * The look approximates Windows 10. It has not been compared with Windows.
 

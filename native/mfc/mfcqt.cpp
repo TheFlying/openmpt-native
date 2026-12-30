@@ -367,6 +367,11 @@ void ControlHost::SetText(const QString &text)
 
 LRESULT ControlHost::DefaultProc(UINT message, WPARAM wParam, LPARAM lParam)
 {
+	if(LRESULT result = 0; auto own = dynamic_cast<MfcWidget *>(m_widget))
+	{
+		if(own->ControlMessage(message, wParam, lParam, result))
+			return result;
+	}
 	switch(message)
 	{
 	case WM_CLOSE:
@@ -454,6 +459,75 @@ LRESULT ControlHost::DefaultProc(UINT message, WPARAM wParam, LPARAM lParam)
 	}
 }
 
+// Windows asks the drop target of the window first. If it does not want the files, they are sent as WM_DROPFILES.
+bool ControlHost::HandleDrop(QEvent *event)
+{
+	if(!m_acceptFiles && !m_dropTarget)
+		return false;
+	if(event->type() == QEvent::DragLeave)
+	{
+		FromQt([this] { if(m_dropTarget) m_dropTarget->OnDragLeave(Wnd()); });
+		return true;
+	}
+	auto drop = static_cast<QDropEvent *>(event);
+	if(!drop->mimeData()->hasUrls())
+		return false;
+	HDROP__ files;
+	for(const QUrl &url : drop->mimeData()->urls())
+	{
+		if(url.isLocalFile())
+			files.files.push_back(url.toLocalFile().toStdWString());
+	}
+	COleDataObject data{&files};
+	const CPoint pos{static_cast<int>(drop->position().x()), static_cast<int>(drop->position().y())};
+	const DWORD keys = ((drop->modifiers() & Qt::ShiftModifier) ? MK_SHIFT : 0) | ((drop->modifiers() & Qt::ControlModifier) ? MK_CONTROL : 0);
+	const QPointer<ControlHost> alive{this};
+	bool done = false;
+	FromQt([&] {
+		DROPEFFECT effect = DROPEFFECT_NONE;
+		if(m_dropTarget && event->type() == QEvent::DragEnter)
+			m_dropTarget->OnDragEnter(Wnd(), &data, keys, pos);
+		if(m_dropTarget)
+			effect = m_dropTarget->OnDragOver(Wnd(), &data, keys, pos);
+		if(event->type() != QEvent::Drop)
+			done = effect != DROPEFFECT_NONE || m_acceptFiles;
+		else if(effect != DROPEFFECT_NONE)
+			done = m_dropTarget->OnDrop(Wnd(), &data, effect, pos);
+		if(event->type() == QEvent::Drop && !done && alive && m_acceptFiles)
+		{
+			done = true;
+			Dispatch(WM_DROPFILES, reinterpret_cast<WPARAM>(&files));
+		}
+	});
+	if(done || event->type() == QEvent::DragEnter)  // Without this, there would be no further events
+		drop->acceptProposedAction();
+	else
+		drop->ignore();
+	return true;
+}
+BOOL COleDataObject::GetData(UINT format, STGMEDIUM *medium) const
+{
+	*medium = {TYMED_HGLOBAL, reinterpret_cast<HGLOBAL>(m_files)};
+	return IsDataAvailable(format);
+}
+BOOL COleDropTarget::Register(CWnd *wnd)
+{
+	ControlHost *host = ControlHost::Of(wnd->GetSafeHwnd());
+	if(!host)
+		return FALSE;
+	m_hWnd = wnd->m_hWnd;
+	host->m_dropTarget = this;
+	host->m_widget->setAcceptDrops(true);
+	return TRUE;
+}
+void COleDropTarget::Revoke()
+{
+	if(ControlHost *host = ControlHost::Of(m_hWnd); host && host->m_dropTarget == this)
+		host->m_dropTarget = nullptr;
+	m_hWnd = nullptr;
+}
+COleDropTarget::~COleDropTarget() { COleDropTarget::Revoke(); }
+
 bool ControlHost::eventFilter(QObject *, QEvent *event)
 {
 	switch(event->type())
@@ -514,25 +588,10 @@ bool ControlHost::eventFilter(QObject *, QEvent *event)
 		break;
 	case QEvent::DragEnter:
 	case QEvent::DragMove:
-		if(auto drop = static_cast<QDropEvent *>(event); m_acceptFiles && drop->mimeData()->hasUrls())
-		{
-			drop->acceptProposedAction();
-			return true;
-		}
-		break;
+	case QEvent::DragLeave:
 	case QEvent::Drop:
-		if(auto drop = static_cast<QDropEvent *>(event); m_acceptFiles && drop->mimeData()->hasUrls())
-		{
-			HDROP__ files;
-			for(const QUrl &url : drop->mimeData()->urls())
-			{
-				if(url.isLocalFile())
-					files.files.push_back(url.toLocalFile().toStdWString());
-			}
-			drop->acceptProposedAction();
-			DispatchEvent(WM_DROPFILES, reinterpret_cast<WPARAM>(&files));
+		if(HandleDrop(event))
 			return true;
-		}
 		break;
 	default:
 		break;
@@ -673,6 +732,7 @@ bool MfcWidget::FrameMessage(UINT message, QMouseEvent *event)
 	const QPoint pos = event->globalPosition().toPoint();
 	const LPARAM lParam = MAKELPARAM(pos.x(), pos.y());
 	const QPointer<ControlHost> alive{host};
+	SetCursorWindow(host->Handle());
 	FromQt([&] {
 		const auto hit = static_cast<WPARAM>(host->Dispatch(WM_NCHITTEST, 0, lParam));
 		if(!host->PreTranslate(message, hit, lParam) && alive)
@@ -697,6 +757,14 @@ bool MfcWidget::event(QEvent *event)
 			host->DispatchEvent(WM_NCPAINT, 1);
 			m_inPaintEvent = false;
 			QPainter{this}.drawImage(0, 0, m_framePicture);
+			return true;
+		}
+		if(frameStyle() == (QFrame::Box | QFrame::Plain))
+		{
+			const COLORREF color = GetSysColor(COLOR_WINDOWFRAME);
+			QPainter p{this};
+			p.setPen(QColor{GetRValue(color), GetGValue(color), GetBValue(color)});
+			p.drawRect(rect().adjusted(0, 0, -1, -1));
 			return true;
 		}
 		break;
@@ -850,8 +918,9 @@ bool MfcWidget::viewportEvent(QEvent *event)
 		return true;
 	case QEvent::MouseMove:
 		if(host)
-		{
 			SetCursorWindow(host->Handle());
+		if(host && !GetCapture())
+		{
 			host->DispatchEvent(WM_SETCURSOR, reinterpret_cast<WPARAM>(host->Handle()), MAKELPARAM(HTCLIENT, WM_MOUSEMOVE));
 		}
 		MouseMessage(WM_MOUSEMOVE, static_cast<QMouseEvent *>(event));
@@ -883,6 +952,11 @@ bool MfcWidget::viewportEvent(QEvent *event)
 		if(auto menu = static_cast<QContextMenuEvent *>(event); host && menu->reason() != QContextMenuEvent::Mouse)
 			host->DispatchEvent(WM_CONTEXTMENU, reinterpret_cast<WPARAM>(host->Handle()), -1);
 		return true;
+	case QEvent::DragEnter:
+	case QEvent::DragMove:
+	case QEvent::DragLeave:
+	case QEvent::Drop:
+		return host && host->HandleDrop(event);
 	default:
 		return QAbstractScrollArea::viewportEvent(event);
 	}
@@ -1154,7 +1228,14 @@ BOOL CWnd::CreateEx(DWORD exStyle, LPCTSTR className, LPCTSTR name, DWORD style,
 	const auto known = std::find_if(std::begin(controls), std::end(controls), [&](const char *c) { return !type.compare(c, Qt::CaseInsensitive); });
 	QWidget *parentWidget = ToWidget(cs.hwndParent);
 	ControlHost *host = nullptr;
-	if(known != std::end(controls))
+	if(!type.compare("Static", Qt::CaseInsensitive) && [&] { LRESULT result = 0; return FindHandler(AFX_MSGMAP_ENTRY::Message, WM_PAINT, 0, 0, 0, 0, result, false); }())
+	{
+		// The program draws the control
+		auto area = new MfcWidget{parentWidget};
+		if(style & WS_BORDER)
+			area->setFrameStyle(QFrame::Box | QFrame::Plain);
+		host = new ControlHost{area, static_cast<int>(id), style, L"Static"};
+	} else if(known != std::end(controls))
 	{
 		DialogControl control{*known, text.constData(), static_cast<int>(id), style, 0, 0, cs.cx, cs.cy};
 		host = CreateNativeControl(control, parentWidget);
@@ -1777,24 +1858,6 @@ int CSliderCtrl::SetPageSize(int size) { if(auto slider = Control<QSlider>(this)
 BOOL CToolTipCtrl::Create(CWnd *, DWORD) { return TRUE; }
 void CToolTipCtrl::Pop() { QToolTip::hideText(); }
 
-// Used by parts of the program that are not ported yet
-HTREEITEM CTreeCtrl::GetSelectedItem() const { return nullptr; }
-HTREEITEM CTreeCtrl::GetNextItem(HTREEITEM, UINT) const { return nullptr; }
-HTREEITEM CTreeCtrl::GetFirstVisibleItem() const { return nullptr; }
-BOOL CTreeCtrl::SelectItem(HTREEITEM) { return FALSE; }
-BOOL CTreeCtrl::GetItemRect(HTREEITEM, RECT *, BOOL) const { return FALSE; }
-CSize CControlBar::CalcFixedLayout(BOOL, BOOL) { return {}; }
-CSize CControlBar::CalcDynamicLayout(int, DWORD) { return {}; }
-BOOL CToolBar::Create(CWnd *, DWORD, UINT) { AfxNotImplemented("Tool bars"); }
-BOOL CToolBar::CreateEx(CWnd *, DWORD, DWORD, CRect, UINT) { AfxNotImplemented("Tool bars"); }
-BOOL CToolBar::SetButtons(const UINT *, int) { return FALSE; }
-void CToolBar::SetButtonInfo(int, UINT, UINT, int) {}
-UINT CToolBar::GetButtonStyle(int) const { return 0; }
-void CToolBar::SetButtonStyle(int, UINT) {}
-int CToolBar::CommandToIndex(UINT) const { return -1; }
-void CToolBar::GetItemRect(int, RECT *rect) const { *rect = {}; }
-void CToolBar::SetSizes(SIZE, SIZE) {}
-BOOL CDialogBar::Create(CWnd *, UINT, UINT, UINT) { AfxNotImplemented("Dialog bars"); }
 CPropertySheet::CPropertySheet(LPCTSTR, CWnd *, UINT) {}
 void CPropertySheet::AddPage(CPropertyPage *) {}
 INT_PTR CPropertySheet::DoModal() { AfxNotImplemented("Property sheets"); }
@@ -2013,7 +2076,7 @@ BOOL CFrameWnd::LoadFrame(UINT id, DWORD style, CWnd *parent, CCreateContext *co
 		window->setContextMenuPolicy(Qt::NoContextMenu);
 		auto area = new QMdiArea{window};
 		area->setBackground(QApplication::palette().color(QPalette::Dark));
-		window->setCentralWidget(area);
+		window->setCentralWidget(CreateDockSite(window, area));
 		host = new ControlHost{window, 0, static_cast<DWORD>(cs.style), L"MainFrame"};
 		if(HICON icon = ::LoadIcon(nullptr, MAKEINTRESOURCE(id)); icon && icon->image)
 			window->setWindowIcon(QPixmap::fromImage(*static_cast<QImage *>(icon->image.get())));
@@ -2109,7 +2172,7 @@ LRESULT CFrameWnd::DefWindowProc(UINT message, WPARAM wParam, LPARAM lParam)
 			main->OnUpdateFrameTitle(TRUE);
 		return 0;
 	}
-	case WM_DESTROY:
+	case WM_NCDESTROY:
 		if(CWinApp *app = AfxGetApp(); app && app->m_pMainWnd == this)
 		{
 			app->m_pMainWnd = nullptr;
@@ -2120,7 +2183,6 @@ LRESULT CFrameWnd::DefWindowProc(UINT message, WPARAM wParam, LPARAM lParam)
 	return CWnd::DefWindowProc(message, wParam, lParam);
 }
 
-void CFrameWnd::RecalcLayout(BOOL) {}
 void CFrameWnd::ActivateFrame(int cmdShow)
 {
 	if(QMdiSubWindow *sub = SubWindow(this))
@@ -2213,20 +2275,6 @@ void CFrameWnd::InitialUpdateFrame(CDocument *doc, BOOL makeVisible)
 		doc->UpdateFrameCounts();
 	OnUpdateFrameTitle(TRUE);
 }
-BOOL CFrameWnd::OnBarCheck(UINT id)
-{
-	const HWND bar = ::GetDlgItem(m_hWnd, static_cast<int>(id));
-	if(!bar)
-		return FALSE;
-	::ShowWindow(bar, ToWidget(bar)->isHidden() ? SW_SHOW : SW_HIDE);
-	return TRUE;
-}
-void CFrameWnd::OnUpdateControlBarMenu(CCmdUI *ui)
-{
-	const HWND bar = ::GetDlgItem(m_hWnd, static_cast<int>(ui->m_nID));
-	ui->Enable(bar != nullptr);
-	ui->SetCheck(bar && !ToWidget(bar)->isHidden());
-}
 BOOL CFrameWnd::OnCmdMsg(UINT id, int code, void *extra, AFX_CMDHANDLERINFO *info)
 {
 	if(CView *view = GetActiveView(); view && view->OnCmdMsg(id, code, extra, info))
@@ -2237,6 +2285,8 @@ BOOL CFrameWnd::OnCmdMsg(UINT id, int code, void *extra, AFX_CMDHANDLERINFO *inf
 	return app && app->OnCmdMsg(id, code, extra, info);
 }
 BEGIN_MESSAGE_MAP(CFrameWnd, CWnd)
+	ON_COMMAND_EX(ID_VIEW_TOOLBAR, &CFrameWnd::OnBarCheck)
+	ON_UPDATE_COMMAND_UI(ID_VIEW_TOOLBAR, &CFrameWnd::OnUpdateBarCheck)
 	ON_COMMAND_EX(ID_VIEW_STATUS_BAR, &CFrameWnd::OnBarCheck)
 	ON_UPDATE_COMMAND_UI(ID_VIEW_STATUS_BAR, &CFrameWnd::OnUpdateBarCheck)
 END_MESSAGE_MAP()
@@ -2249,6 +2299,11 @@ CMDIChildWnd *CMDIFrameWnd::MDIGetActive(BOOL *maximized) const
 		*maximized = sub && sub->isMaximized();
 	ControlHost *host = HostIn(sub);
 	return host ? dynamic_cast<CMDIChildWnd *>(host->m_wnd) : nullptr;
+}
+CFrameWnd *CMDIFrameWnd::GetActiveFrame()
+{
+	CMDIChildWnd *child = MDIGetActive();
+	return child ? static_cast<CFrameWnd *>(child) : this;
 }
 void CMDIFrameWnd::MDIActivate(CWnd *child) { if(QMdiSubWindow *sub = SubWindow(child)) AreaOf(this)->setActiveSubWindow(sub); }
 void CMDIFrameWnd::MDIMaximize(CWnd *child) { ::ShowWindow(child->m_hWnd, SW_SHOWMAXIMIZED); }
@@ -2659,6 +2714,19 @@ int CWinThread::Run()
 	if(m_pMainWnd)
 		QApplication::exec();
 	return ExitInstance();
+}
+
+// The settings of MFC itself are in the .ini file of the program
+static std::string ProfilePath(const CWinApp *app) { return app->m_pszProfileName ? FromWide(app->m_pszProfileName).toStdString() : std::string{}; }
+UINT CWinApp::GetProfileInt(LPCTSTR section, LPCTSTR key, int def)
+{
+	const std::string path = ProfilePath(this);
+	return path.empty() ? static_cast<UINT>(def) : ::GetPrivateProfileInt(section, key, def, path.c_str());
+}
+BOOL CWinApp::WriteProfileInt(LPCTSTR section, LPCTSTR key, int value)
+{
+	const std::string path = ProfilePath(this);
+	return !path.empty() && ::WritePrivateProfileString(section, key, std::to_wstring(value).c_str(), path.c_str());
 }
 
 void CWinApp::ParseCommandLine(CCommandLineInfo &info)

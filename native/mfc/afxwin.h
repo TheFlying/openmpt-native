@@ -117,6 +117,7 @@ public:
 	char_t *GetBuffer() { return m_str.data(); }
 	char_t *GetBuffer(int size) { if(static_cast<size_t>(size) > m_str.size()) m_str.resize(static_cast<size_t>(size)); return m_str.data(); }
 	char_t *GetBufferSetLength(int size) { m_str.resize(static_cast<size_t>(size)); return m_str.data(); }
+	int GetAllocLength() const { return static_cast<int>(m_str.capacity()); }
 	void ReleaseBuffer(int size = -1) { m_str.resize(size < 0 ? std::char_traits<char_t>::length(m_str.c_str()) : static_cast<size_t>(size)); }
 	void ReleaseBufferSetLength(int size) { m_str.resize(static_cast<size_t>(size)); }
 
@@ -263,6 +264,7 @@ class CTime
 {
 public:
 	explicit CTime(time_t t) : m_time{t} {}
+	explicit CTime(const FILETIME &t) : m_time{static_cast<time_t>(((static_cast<uint64_t>(t.dwHighDateTime) << 32) | t.dwLowDateTime) / 10000000 - 11644473600ull)} {}
 	static CTime GetCurrentTime() { return CTime{::time(nullptr)}; }
 	CString Format(LPCTSTR format) const
 	{
@@ -384,7 +386,7 @@ inline void AfxCallCommand(T *self, Tret (Tbase::*func)()) { (self->*func)(); }
 #define ON_NOTIFY_RANGE(code, first, last, func) AFX_ENTRY_(Notify, 0, code, first, last, (self->*(func))(AFX_CMD_->id, AFX_CMD_->notify, &AFX_CMD_->result);)
 #define ON_NOTIFY_EX(code, first, func) AFX_ENTRY_(Notify, 0, code, first, first, return (self->*(func))(AFX_CMD_->id, AFX_CMD_->notify, &AFX_CMD_->result) != FALSE;)
 #define ON_NOTIFY_EX_RANGE(code, first, last, func) AFX_ENTRY_(Notify, 0, code, first, last, return (self->*(func))(AFX_CMD_->id, AFX_CMD_->notify, &AFX_CMD_->result) != FALSE;)
-#define ON_NOTIFY_REFLECT(code, func) AFX_ENTRY_(Reflect, 0, code, 0, 0, (self->*(func))(AFX_CMD_->notify, &AFX_CMD_->result);)
+#define ON_NOTIFY_REFLECT(code, func) AFX_ENTRY_(Reflect, 0, code, 0, 0, (self->*static_cast<void (std::remove_pointer_t<decltype(self)>::*)(NMHDR *, LRESULT *)>(func))(AFX_CMD_->notify, &AFX_CMD_->result);)
 #define ON_CBN_SETFOCUS(id, func) ON_CONTROL(CBN_SETFOCUS, id, func)
 #define ON_CBN_SELENDCANCEL(id, func) ON_CONTROL(CBN_SELENDCANCEL, id, func)
 #define ON_EN_CHANGE(id, func) ON_CONTROL(EN_CHANGE, id, func)
@@ -640,6 +642,7 @@ public:
 	int Add(CBitmap *image, COLORREF mask);
 	int Add(HICON icon);
 	int GetImageCount() const;
+	BOOL SetImageCount(UINT count);
 	BOOL GetImageInfo(int index, IMAGEINFO *info) const;
 	BOOL Draw(CDC *dc, int index, POINT pt, UINT style);
 };
@@ -1061,7 +1064,49 @@ public:
 };
 #define ListView_EnableGroupView(hwnd, enable) (0)
 class CMFCListCtrl : public CListCtrl { public: virtual COLORREF OnGetCellTextColor(int, int) { return ::GetSysColor(COLOR_WINDOWTEXT); } virtual COLORREF OnGetCellBkColor(int, int) { return ::GetSysColor(COLOR_WINDOW); } };
-class CTreeCtrl : public CWnd { public: HTREEITEM GetSelectedItem() const; HTREEITEM GetNextItem(HTREEITEM item, UINT code) const; HTREEITEM GetFirstVisibleItem() const; BOOL SelectItem(HTREEITEM item); BOOL GetItemRect(HTREEITEM item, RECT *rect, BOOL textOnly) const; };
+class CTreeCtrl : public CWnd
+{
+public:
+	virtual BOOL Create(DWORD style, const RECT &rect, CWnd *parent, UINT id);
+	HTREEITEM InsertItem(UINT mask, LPCTSTR text, int image, int selectedImage, UINT state, UINT stateMask, LPARAM data, HTREEITEM parent, HTREEITEM after);
+	HTREEITEM InsertItem(LPCTSTR text, int image, int selectedImage, HTREEITEM parent = TVI_ROOT, HTREEITEM after = TVI_LAST);
+	HTREEITEM InsertItem(LPCTSTR text, HTREEITEM parent = TVI_ROOT, HTREEITEM after = TVI_LAST);
+	BOOL DeleteItem(HTREEITEM item);
+	BOOL DeleteAllItems();
+	UINT GetCount() const;
+	BOOL SetItem(HTREEITEM item, UINT mask, LPCTSTR text, int image, int selectedImage, UINT state, UINT stateMask, LPARAM data);
+	BOOL SetItem(TVITEM *info); BOOL GetItem(TVITEM *info) const;
+	BOOL SetItemText(HTREEITEM item, LPCTSTR text); CString GetItemText(HTREEITEM item) const;
+	BOOL SetItemImage(HTREEITEM item, int image, int selectedImage); BOOL GetItemImage(HTREEITEM item, int &image, int &selectedImage) const;
+	BOOL SetItemState(HTREEITEM item, UINT state, UINT mask); UINT GetItemState(HTREEITEM item, UINT mask) const;
+	BOOL SetItemData(HTREEITEM item, DWORD_PTR data); DWORD_PTR GetItemData(HTREEITEM item) const;
+	HTREEITEM GetNextItem(HTREEITEM item, UINT code) const;
+	HTREEITEM GetRootItem() const { return GetNextItem(nullptr, TVGN_ROOT); }
+	HTREEITEM GetChildItem(HTREEITEM item) const { return GetNextItem(item, TVGN_CHILD); }
+	HTREEITEM GetParentItem(HTREEITEM item) const { return GetNextItem(item, TVGN_PARENT); }
+	HTREEITEM GetNextSiblingItem(HTREEITEM item) const { return GetNextItem(item, TVGN_NEXT); }
+	HTREEITEM GetPrevSiblingItem(HTREEITEM item) const { return GetNextItem(item, TVGN_PREVIOUS); }
+	HTREEITEM GetNextVisibleItem(HTREEITEM item) const { return GetNextItem(item, TVGN_NEXTVISIBLE); }
+	HTREEITEM GetPrevVisibleItem(HTREEITEM item) const { return GetNextItem(item, TVGN_PREVIOUSVISIBLE); }
+	HTREEITEM GetFirstVisibleItem() const { return GetNextItem(nullptr, TVGN_FIRSTVISIBLE); }
+	HTREEITEM GetSelectedItem() const { return GetNextItem(nullptr, TVGN_CARET); }
+	HTREEITEM GetDropHilightItem() const { return GetNextItem(nullptr, TVGN_DROPHILITE); }
+	BOOL ItemHasChildren(HTREEITEM item) const { return GetChildItem(item) != nullptr; }
+	BOOL Select(HTREEITEM item, UINT code);
+	BOOL SelectItem(HTREEITEM item) { return Select(item, TVGN_CARET); }
+	BOOL SelectDropTarget(HTREEITEM item) { return Select(item, TVGN_DROPHILITE); }
+	BOOL SelectSetFirstVisible(HTREEITEM item) { return Select(item, TVGN_FIRSTVISIBLE); }
+	BOOL Expand(HTREEITEM item, UINT code);
+	BOOL EnsureVisible(HTREEITEM item);
+	BOOL GetItemRect(HTREEITEM item, RECT *rect, BOOL textOnly) const;
+	HTREEITEM HitTest(CPoint pt, UINT *flags = nullptr) const;
+	UINT GetVisibleCount() const;
+	void SetIndent(UINT) {}  // OpenMPT only asks for the smallest one
+	CImageList *SetImageList(CImageList *list, int type);
+	CEdit *EditLabel(HTREEITEM item);
+	CEdit *GetEditControl() const;
+	BOOL EndEditLabelNow(BOOL cancel);
+};
 class CToolBarCtrl : public CWnd
 {
 public:
@@ -1156,7 +1201,7 @@ public:
 	virtual void SetBarStyle(DWORD style) { m_dwStyle = style; }
 	void EnableDocking(DWORD) {}
 	BOOL IsFloating() const { return FALSE; }
-	BOOL IsVisible() const { return IsWindowVisible(); }
+	BOOL IsVisible() const;
 	virtual CSize CalcFixedLayout(BOOL stretch, BOOL horz);
 	virtual CSize CalcDynamicLayout(int length, DWORD mode);
 	virtual void DelayShow(BOOL show) { ShowWindow(show ? SW_SHOW : SW_HIDE); }
@@ -1187,6 +1232,9 @@ public:
 	void SetSizes(SIZE button, SIZE image);
 	void SetHeight(int height);
 	CToolBarCtrl &GetToolBarCtrl() const { return reinterpret_cast<CToolBarCtrl &>(const_cast<CToolBar &>(*this)); }
+	CSize CalcFixedLayout(BOOL stretch, BOOL horz) override;
+	CSize CalcDynamicLayout(int length, DWORD mode) override;
+	void OnUpdateCmdUI(CFrameWnd *frame, BOOL disable) override;
 };
 class CStatusBar : public CControlBar
 {
@@ -1217,6 +1265,7 @@ public:
 	virtual void OnUpdateFrameTitle(BOOL addToTitle);
 	virtual BOOL OnCreateClient(LPCREATESTRUCT, CCreateContext *) { return TRUE; }
 	virtual CWnd *GetMessageBar() { return nullptr; }
+	virtual CFrameWnd *GetActiveFrame() { return this; }
 	void UpdateFrameTitleForDocument(LPCTSTR docName);
 	CView *GetActiveView() const { return m_activeView; }
 	void SetActiveView(CView *view, BOOL notify = TRUE);
@@ -1225,13 +1274,13 @@ public:
 	void EnableDocking(DWORD) {}
 	void DockControlBar(CControlBar *, UINT = 0, const RECT * = nullptr) {}
 	void FloatControlBar(CControlBar *, CPoint, DWORD = 0) {}
-	void ShowControlBar(CControlBar *bar, BOOL show, BOOL) { bar->DelayShow(show); }
+	void ShowControlBar(CControlBar *bar, BOOL show, BOOL delay);
 	void AddControlBar(CControlBar *) {}
 	void RemoveControlBar(CControlBar *) {}
 	BOOL OnBarCheck(UINT id);
 	void OnUpdateControlBarMenu(CCmdUI *ui);
-	void LoadBarState(LPCTSTR) {}
-	void SaveBarState(LPCTSTR) const {}
+	void LoadBarState(LPCTSTR name);
+	void SaveBarState(LPCTSTR name) const;
 	LPCTSTR GetTitle() const { return m_strTitle; }
 	void SetTitle(LPCTSTR title) { m_strTitle = title; }
 	BOOL IsTracking() const { return FALSE; }
@@ -1259,6 +1308,7 @@ public:
 	void MDINext(); void MDIPrev();
 	BOOL OnCmdMsg(UINT id, int code, void *extra, AFX_CMDHANDLERINFO *info) override;
 	CMenu *GetWindowMenuPopup(HMENU) { return nullptr; }
+	CFrameWnd *GetActiveFrame() override;
 protected:
 	void OnWindowCascade();
 	void OnWindowTile();
@@ -1523,8 +1573,8 @@ public:
 	void OnFileNew() {}
 	void OnFileOpen() {}
 	virtual CDataRecoveryHandler *GetDataRecoveryHandler() { return nullptr; }
-	virtual UINT GetProfileInt(LPCTSTR, LPCTSTR, int def) { return static_cast<UINT>(def); }
-	virtual BOOL WriteProfileInt(LPCTSTR, LPCTSTR, int) { return FALSE; }
+	virtual UINT GetProfileInt(LPCTSTR section, LPCTSTR key, int def);
+	virtual BOOL WriteProfileInt(LPCTSTR section, LPCTSTR key, int value);
 	virtual CString GetProfileString(LPCTSTR, LPCTSTR, LPCTSTR def = nullptr) { return def; }
 	virtual BOOL WriteProfileString(LPCTSTR, LPCTSTR, LPCTSTR) { return FALSE; }
 	virtual BOOL GetProfileBinary(LPCTSTR, LPCTSTR, BYTE **, UINT *) { return FALSE; }
@@ -1537,16 +1587,26 @@ public:
 // Drag and drop, misc
 
 using DROPEFFECT = DWORD;
-class COleDataObject { public: BOOL IsDataAvailable(UINT) const; HGLOBAL GetGlobalData(UINT) const; };
+class COleDataObject
+{
+public:
+	explicit COleDataObject(HDROP files = nullptr) : m_files{files} {}
+	BOOL IsDataAvailable(UINT format) const { return m_files && format == CF_HDROP; }
+	BOOL GetData(UINT format, STGMEDIUM *medium) const;
+private:
+	HDROP m_files;
+};
 class COleDropTarget : public CCmdTarget
 {
 public:
-	BOOL Register(CWnd *) { return TRUE; }
-	virtual void Revoke() {}
+	~COleDropTarget() override;
+	BOOL Register(CWnd *wnd);
+	virtual void Revoke();
 	virtual DROPEFFECT OnDragEnter(CWnd *, COleDataObject *, DWORD, CPoint) { return DROPEFFECT_NONE; }
 	virtual DROPEFFECT OnDragOver(CWnd *, COleDataObject *, DWORD, CPoint) { return DROPEFFECT_NONE; }
 	virtual BOOL OnDrop(CWnd *, COleDataObject *, DROPEFFECT, CPoint) { return FALSE; }
 	virtual void OnDragLeave(CWnd *) {}
+	HWND m_hWnd = nullptr;
 };
 
 CWinApp *AfxGetApp();

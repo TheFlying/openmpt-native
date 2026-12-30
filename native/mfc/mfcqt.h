@@ -58,6 +58,7 @@ public:
 	HWND Handle() const { return ToHandle(m_widget); }
 	std::vector<ControlHost *> Children() const;
 	void Detach();  // The window is about to disappear
+	bool HandleDrop(QEvent *event);
 
 	QWidget *const m_widget;
 	QLineEdit *const m_edit;
@@ -67,6 +68,7 @@ public:
 	CWnd *m_wnd = nullptr;
 	HMENU m_menu = nullptr;
 	HFONT m_font = nullptr;
+	COleDropTarget *m_dropTarget = nullptr;
 	bool m_acceptFiles = false, m_trackLeave = false;
 	LONG_PTR m_userData = 0;
 	std::map<UINT_PTR, QTimer *> m_timers;
@@ -91,6 +93,7 @@ public:
 	void Changed(const QRect &rect);  // Something was drawn to the picture
 	void FrameChanged(const QRect &rect);
 	void ScrollArea(int dx, int dy, const QRect &rect);
+	virtual bool ControlMessage(UINT, WPARAM, LPARAM, LRESULT &) { return false; }  // For controls that are drawn by this layer
 	void UpdateFrame();  // Asks the program how much space it needs around the client area, for example for a strip with buttons
 
 	QImage m_picture;
@@ -139,8 +142,10 @@ QFont DialogFont();
 // panels.cpp
 LRESULT NotifyControl(ControlHost *host, NMHDR &header, int code);  // Sends WM_NOTIFY to the parent
 QWidget *CreateList(QWidget *parent, DWORD style);
+QWidget *CreateTree(QWidget *parent, DWORD style);
 QWidget *CreateTabs(QWidget *parent);
 QWidget *CreateToolBar(QWidget *parent);
+QWidget *CreateDockSite(QWidget *window, QWidget *content);  // Leaves space for tool bars around the content
 QWidget *CreateOwnerDrawButton(QWidget *parent);
 bool ShowTip(ControlHost *host, QHelpEvent *event);  // Asks the program for the text
 QImage ImageOf(HIMAGELIST list, int index);
@@ -162,13 +167,15 @@ struct DeviceContext
 	std::vector<State> saved;
 	QImage *target = nullptr;
 	MfcWidget *widget = nullptr;
+	std::shared_ptr<QImage> overlay;  // For lines above all controls of a main window
+	QWidget *window = nullptr;
 	bool frame = false;  // Coordinates are relative to the window instead of the client area
 	QRect changed;
 
 	DeviceContext();
 	QRegion Clip() const;
 	QRect Bounds() const { return target ? target->rect() : QRect{}; }
-	void Changed(const QRect &rect) { if(widget) changed |= rect; }
+	void Changed(const QRect &rect) { if(widget || window) changed |= rect; }
 };
 QFont ToQFont(HFONT font);
 QImage *ToImage(HBITMAP bitmap);

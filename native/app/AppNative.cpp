@@ -12,6 +12,7 @@
 #include "ExceptionHandler.h"
 #include "FileDialog.h"
 #include "IPCWindow.h"
+#include "LinkResolver.h"
 #include "MidiDeviceManager.h"
 #include "MPTrackWine.h"
 #include "Mptrack.h"
@@ -22,6 +23,7 @@
 #include "../soundlib/mod_specifications.h"
 
 #include <QFileDialog>
+#include <QFileInfo>
 
 OPENMPT_NAMESPACE_BEGIN
 
@@ -54,6 +56,15 @@ void DebugTraceDump() {}
 void AssertHandler(const mpt::source_location &loc, const char *expr, const char *msg)
 {
 	std::fprintf(stderr, "%s:%d: Assertion failed: %s %s\n", loc.file_name(), static_cast<int>(loc.line()), expr, msg ? msg : "");
+}
+
+// Links are resolved by the system, but the type of a file depends on the name of the original
+LinkResolver::LinkResolver() {}
+LinkResolver::~LinkResolver() {}
+mpt::PathString LinkResolver::Resolve(const TCHAR *path)
+{
+	const QFileInfo info{QString::fromWCharArray(path)};
+	return info.isSymLink() && info.isFile() ? mpt::PathString::FromWide(info.canonicalFilePath().toStdWString()) : mpt::PathString{};
 }
 
 // Not ported yet: finding other running instances

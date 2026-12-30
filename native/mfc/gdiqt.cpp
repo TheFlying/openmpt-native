@@ -8,7 +8,9 @@
 #include <set>
 #include <QFontMetrics>
 #include <QPainter>
+#include <QPaintEvent>
 #include <QPainterPath>
+#include <QMainWindow>
 #include <QScreen>
 #include <QWidget>
 
@@ -220,12 +222,54 @@ DeviceContext::DeviceContext()
 }
 QRegion DeviceContext::Clip() const { return s.clipped ? s.clip & Bounds() : QRegion{Bounds()}; }
 
+// Shows what the program draws above all controls of a main window: the line that follows the mouse while a
+// border is moved. It is only drawn by inverting, so black means that nothing changes.
+class Overlay : public QWidget
+{
+public:
+	explicit Overlay(QWidget *window) : QWidget{window}
+	{
+		setAttribute(Qt::WA_TransparentForMouseEvents);
+		setAttribute(Qt::WA_NoSystemBackground);
+	}
+	std::shared_ptr<QImage> picture = std::make_shared<QImage>();
+
+protected:
+	void paintEvent(QPaintEvent *event) override
+	{
+		QPainter p{this};
+		p.setCompositionMode(QPainter::CompositionMode_Difference);
+		p.drawImage(event->rect(), *picture, event->rect());
+	}
+};
+static Overlay *OverlayOf(QWidget *window)
+{
+	for(QObject *child : window->children())
+	{
+		if(auto overlay = dynamic_cast<Overlay *>(child))
+			return overlay;
+	}
+	return new Overlay{window};
+}
+
 HDC GetDC(HWND hwnd)
 {
 	auto dc = new DeviceContext;
 	ControlHost *host = ControlHost::Of(hwnd);
 	dc->widget = host ? dynamic_cast<MfcWidget *>(host->m_widget) : nullptr;
 	dc->target = dc->widget ? &dc->widget->m_picture : ToImage(DefaultBitmap());
+	if(auto window = host ? qobject_cast<QMainWindow *>(host->m_widget) : nullptr)
+	{
+		Overlay *overlay = OverlayOf(window);
+		if(overlay->picture->size() != window->size())
+		{
+			*overlay->picture = QImage{window->size(), QImage::Format_RGB32};
+			overlay->picture->fill(Qt::black);
+		}
+		dc->window = window;
+		dc->overlay = overlay->picture;
+		dc->target = dc->overlay.get();
+	}
 	return dc;
 }
 HDC GetWindowDC(HWND hwnd)
@@ -247,6 +291,16 @@ int ReleaseDC(HWND, HDC dc)
 		dc->widget->FrameChanged(dc->changed);
 	else if(dc->widget)
 		dc->widget->Changed(dc->changed);
+	else if(dc->window && !dc->changed.isEmpty())
+	{
+		Overlay *overlay = OverlayOf(dc->window);
+		QImage empty{overlay->picture->size(), QImage::Format_RGB32};
+		empty.fill(Qt::black);
+		overlay->setGeometry(dc->window->rect());
+		overlay->raise();
+		overlay->setVisible(*overlay->picture != empty);
+		overlay->update(dc->changed);
+	}
 	delete dc;
 	return 1;
 }
@@ -874,6 +928,13 @@ int CImageList::Add(CBitmap *image, COLORREF mask)
 }
 int CImageList::Add(CBitmap *image, CBitmap *) { return AddImages(m_hImageList, *ToImage(*image)); }
 int CImageList::Add(HICON icon) { m_hImageList->images.push_back(static_cast<QImage *>(icon->image.get())->scaled(m_hImageList->cx, m_hImageList->cy, Qt::KeepAspectRatio, Qt::SmoothTransformation)); return GetImageCount() - 1; }
+BOOL CImageList::SetImageCount(UINT count)
+{
+	if(!m_hImageList)
+		return FALSE;
+	m_hImageList->images.resize(count);
+	return TRUE;
+}
 int CImageList::GetImageCount() const { return m_hImageList ? static_cast<int>(m_hImageList->images.size()) : 0; }
 BOOL CImageList::GetImageInfo(int index, IMAGEINFO *info) const
 {

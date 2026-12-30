@@ -196,12 +196,7 @@ static QWidget *CreateWidget(const DialogControl &c, QWidget *parent)
 	if(Is(c, "SysListView32"))
 		return CreateList(parent, c.style);
 	if(Is(c, "SysTreeView32"))
-	{
-		auto tree = new QTreeWidget{parent};
-		tree->setHeaderHidden(true);
-		tree->setHeaderLabels({QString{}});
-		return tree;
-	}
+		return CreateTree(parent, c.style);
 	if(Is(c, "SysTabControl32"))
 	{
 		return CreateTabs(parent);

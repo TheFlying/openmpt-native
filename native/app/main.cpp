@@ -147,7 +147,8 @@ int main(int argc, char **argv)
 				"  --selftest <module>     Operate the time-stretch calculator and check its results\n"
 				"  --patterntest <module>  Operate the pattern editor and check what it shows\n"
 				"  --paneltest <module>    Operate the tabs above the lower half of the window\n"
-				"  --pictures <folder>     Save pictures during --paneltest\n"
+				"  --bartest <module>      Operate the tool bar and the tree\n"
+				"  --pictures <folder>     Save pictures during --paneltest and --bartest\n"
 				"  --playtest <module>     Play the module for a few seconds (audible)\n", argv[0]);
 			return 0;
 		} else if(arg == "--dark")
@@ -158,6 +159,8 @@ int main(int argc, char **argv)
 			test = PatternTest;
 		else if(arg == "--paneltest")
 			test = PanelTest;
+		else if(arg == "--bartest")
+			test = BarTest;
 		else if(arg == "--pictures" && i + 1 < argc)
 			g_pictureFolder = QFile::decodeName(absolute(argv[++i]));
 		else if(arg == "--playtest")

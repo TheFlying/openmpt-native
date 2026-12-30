@@ -101,63 +101,43 @@ void np_47() { AfxNotImplemented("CMIDIMappingDialog::CMIDIMappingDialog"); }
 void np_48() { AfxNotImplemented("CMIDIMappingDialog::~CMIDIMappingDialog"); }
 [[noreturn]] void np_49() __asm__("_ZN18CRemoveChannelsDlgC1ER10CSoundFiletbP4CWnd");
 void np_49() { AfxNotImplemented("CRemoveChannelsDlg::CRemoveChannelsDlg"); }
-[[noreturn]] void np_50() __asm__("_ZN8CModTree10GetModItemEP11HTREEITEM__");
-void np_50() { AfxNotImplemented("CModTree::GetModItem"); }
-[[noreturn]] void np_51() __asm__("_ZN8CModTree11AddDocumentER7CModDoc");
-void np_51() { AfxNotImplemented("CModTree::AddDocument"); }
-[[noreturn]] void np_52() __asm__("_ZN8CModTree12SetSoundFileERN6detail10FileReaderIN3mpt4mptx2IO24FileCursorTraitsFileDataENS4_24FileCursorFilenameTraitsINS3_15BasicPathStringINS3_16NativePathTraitsELb1EEEEEEE");
-void np_52() { AfxNotImplemented("CModTree::SetSoundFile"); }
-[[noreturn]] void np_53() __asm__("_ZN8CModTree13UpdatePlayPosER7CModDocP12Notification");
-void np_53() { AfxNotImplemented("CModTree::UpdatePlayPos"); }
-[[noreturn]] void np_54() __asm__("_ZN8CModTree14RemoveDocumentERK7CModDoc");
-void np_54() { AfxNotImplemented("CModTree::RemoveDocument"); }
-[[noreturn]] void np_55() __asm__("_ZN8CModTree15RefreshDlsBanksEv");
-void np_55() { AfxNotImplemented("CModTree::RefreshDlsBanks"); }
-[[noreturn]] void np_56() __asm__("_ZN8CModTree16OnOptionsChangedEv");
-void np_56() { AfxNotImplemented("CModTree::OnOptionsChanged"); }
-[[noreturn]] void np_57() __asm__("_ZN8CModTree18RefreshMidiLibraryEv");
-void np_57() { AfxNotImplemented("CModTree::RefreshMidiLibrary"); }
-[[noreturn]] void np_58() __asm__("_ZN8CModTree26SetInstrumentLibraryFilterERKNSt7__cxx1112basic_stringIwSt11char_traitsIwESaIwEEE");
-void np_58() { AfxNotImplemented("CModTree::SetInstrumentLibraryFilter"); }
-[[noreturn]] void np_59() __asm__("_ZN8CModTree4InitEv");
-void np_59() { AfxNotImplemented("CModTree::Init"); }
-[[noreturn]] void np_60() __asm__("_ZN8CModTree8OnUpdateEP7CModDoc10UpdateHintP7CObject");
-void np_60() { AfxNotImplemented("CModTree::OnUpdate"); }
-[[noreturn]] void np_61() __asm__("_ZN8CModTreeC1EPS_");
-void np_61() { AfxNotImplemented("CModTree::CModTree"); }
-[[noreturn]] void np_62() __asm__("_ZN9CInputDlgC1EP4CWndPKwS3_idddiii");
-void np_62() { AfxNotImplemented("CInputDlg::CInputDlg"); }
-[[noreturn]] void np_63() __asm__("_ZN9MidiInOut6CreateER12VSTPluginLibR10CSoundFileR12SNDMIXPLUGIN");
-void np_63() { AfxNotImplemented("MidiInOut::Create"); }
-[[noreturn]] void np_64() __asm__("_ZNK13CTuningDialog17GetModifiedStatusEPKN6Tuning17CTuningCollectionE");
-void np_64() { AfxNotImplemented("CTuningDialog::GetModifiedStatus"); }
-[[noreturn]] void np_65() __asm__("_ZNK18CChannelManagerDlg11IsDisplayedEv");
-void np_65() { AfxNotImplemented("CChannelManagerDlg::IsDisplayed"); }
-extern "C" void *const np_vtable66[128] __asm__("_ZTV11CModTypeDlg");
+[[noreturn]] void np_50() __asm__("_ZN20CSoundBankPropertiesC1ERK8CDLSBankP4CWnd");
+void np_50() { AfxNotImplemented("CSoundBankProperties::CSoundBankProperties"); }
+[[noreturn]] void np_51() __asm__("_ZN9CInputDlgC1EP4CWndPKwS3_idddiii");
+void np_51() { AfxNotImplemented("CInputDlg::CInputDlg"); }
+[[noreturn]] void np_52() __asm__("_ZN9MidiInOut6CreateER12VSTPluginLibR10CSoundFileR12SNDMIXPLUGIN");
+void np_52() { AfxNotImplemented("MidiInOut::Create"); }
+[[noreturn]] void np_53() __asm__("_ZNK13CTuningDialog17GetModifiedStatusEPKN6Tuning17CTuningCollectionE");
+void np_53() { AfxNotImplemented("CTuningDialog::GetModifiedStatus"); }
+[[noreturn]] void np_54() __asm__("_ZNK18CChannelManagerDlg11IsDisplayedEv");
+void np_54() { AfxNotImplemented("CChannelManagerDlg::IsDisplayed"); }
+extern "C" void *const np_vtable55[128] __asm__("_ZTV10InfoDialog");
+void *const np_vtable55[128]{};
+extern "C" void *const np_vtable56[128] __asm__("_ZTV11CModTypeDlg");
+void *const np_vtable56[128]{};
+extern "C" void *const np_vtable57[128] __asm__("_ZTV13CSampleMapDlg");
+void *const np_vtable57[128]{};
+extern "C" void *const np_vtable58[128] __asm__("_ZTV13PathConfigDlg");
+void *const np_vtable58[128]{};
+extern "C" void *const np_vtable59[128] __asm__("_ZTV13UpdateToolTip");
+void *const np_vtable59[128]{};
+extern "C" void *const np_vtable60[128] __asm__("_ZTV14CTempoSwingDlg");
+void *const np_vtable60[128]{};
+extern "C" void *const np_vtable61[128] __asm__("_ZTV15CFindReplaceTab");
+void *const np_vtable61[128]{};
+extern "C" void *const np_vtable62[128] __asm__("_ZTV15COptionsGeneral");
+void *const np_vtable62[128]{};
+extern "C" void *const np_vtable63[128] __asm__("_ZTV15CUpdateSetupDlg");
+void *const np_vtable63[128]{};
+extern "C" void *const np_vtable64[128] __asm__("_ZTV16CKeyboardControl");
+void *const np_vtable64[128]{};
+extern "C" void *const np_vtable65[128] __asm__("_ZTV16COptionsKeyboard");
+void *const np_vtable65[128]{};
+extern "C" void *const np_vtable66[128] __asm__("_ZTV18CRemoveChannelsDlg");
 void *const np_vtable66[128]{};
-extern "C" void *const np_vtable67[128] __asm__("_ZTV13CSampleMapDlg");
+extern "C" void *const np_vtable67[128] __asm__("_ZTV9CAboutDlg");
 void *const np_vtable67[128]{};
-extern "C" void *const np_vtable68[128] __asm__("_ZTV13PathConfigDlg");
+extern "C" void *const np_vtable68[128] __asm__("_ZTV9CCustEdit");
 void *const np_vtable68[128]{};
-extern "C" void *const np_vtable69[128] __asm__("_ZTV13UpdateToolTip");
+extern "C" void *const np_vtable69[128] __asm__("_ZTV9CInputDlg");
 void *const np_vtable69[128]{};
-extern "C" void *const np_vtable70[128] __asm__("_ZTV14CTempoSwingDlg");
-void *const np_vtable70[128]{};
-extern "C" void *const np_vtable71[128] __asm__("_ZTV15CFindReplaceTab");
-void *const np_vtable71[128]{};
-extern "C" void *const np_vtable72[128] __asm__("_ZTV15COptionsGeneral");
-void *const np_vtable72[128]{};
-extern "C" void *const np_vtable73[128] __asm__("_ZTV15CUpdateSetupDlg");
-void *const np_vtable73[128]{};
-extern "C" void *const np_vtable74[128] __asm__("_ZTV16CKeyboardControl");
-void *const np_vtable74[128]{};
-extern "C" void *const np_vtable75[128] __asm__("_ZTV16COptionsKeyboard");
-void *const np_vtable75[128]{};
-extern "C" void *const np_vtable76[128] __asm__("_ZTV18CRemoveChannelsDlg");
-void *const np_vtable76[128]{};
-extern "C" void *const np_vtable77[128] __asm__("_ZTV9CAboutDlg");
-void *const np_vtable77[128]{};
-extern "C" void *const np_vtable78[128] __asm__("_ZTV9CCustEdit");
-void *const np_vtable78[128]{};
-extern "C" void *const np_vtable79[128] __asm__("_ZTV9CInputDlg");
-void *const np_vtable79[128]{};

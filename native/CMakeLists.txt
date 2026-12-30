@@ -46,11 +46,11 @@ set(TRACKER Mpdlgs.cpp Mod2wave.cpp OPLInstrDlg.cpp PlugNotFoundDlg.cpp CloseMai
 	StreamEncoderSettings.cpp Undo.cpp View_pat.cpp VstPresets.cpp)
 list(TRANSFORM TRACKER PREPEND ${ROOT}/mptrack/)
 
-set(NATIVE mfc/gdiqt.cpp mfc/lists.cpp mfc/mfcqt.cpp mfc/NativeDialog.cpp mfc/panels.cpp mfc/trackercompat.cpp mfc/win32qt.cpp)
+set(NATIVE mfc/gdiqt.cpp mfc/lists.cpp mfc/mfcqt.cpp mfc/NativeDialog.cpp mfc/panels.cpp mfc/trackercompat.cpp mfc/tree.cpp mfc/win32qt.cpp)
 
 add_library(engine STATIC ${ENGINE})
 add_library(tracker OBJECT ${TRACKER} ${ADAPTED_SOURCES})
-add_executable(openmpt-native $<TARGET_OBJECTS:tracker> ${RESOURCES} ${NATIVE} app/main.cpp app/AppNative.cpp app/NotPorted.cpp app/PanelTest.cpp app/PatternTest.cpp)
+add_executable(openmpt-native $<TARGET_OBJECTS:tracker> ${RESOURCES} ${NATIVE} app/main.cpp app/AppNative.cpp app/NotPorted.cpp app/BarTest.cpp app/PanelTest.cpp app/PatternTest.cpp)
 target_link_libraries(openmpt-native PRIVATE engine Qt6::Widgets Qt6::Test)
 
 foreach(target engine tracker openmpt-native)
@@ -73,8 +73,9 @@ add_test(NAME dialog COMMAND openmpt-native --selftest ${ROOT}/test/test.xm)
 add_test(NAME patterns COMMAND openmpt-native --patterntest ${SONG})
 add_test(NAME panel_samples COMMAND openmpt-native --paneltest ${SONG})
 add_test(NAME panel_instruments COMMAND openmpt-native --paneltest ${ROOT}/test/test.xm)
-set_tests_properties(dialog patterns panel_samples panel_instruments PROPERTIES FIXTURES_REQUIRED song
+add_test(NAME bars COMMAND openmpt-native --bartest ${SONG})
+set_tests_properties(dialog patterns panel_samples panel_instruments bars PROPERTIES FIXTURES_REQUIRED song
 	ENVIRONMENT "QT_QPA_PLATFORM=offscreen;PULSE_SERVER=none:;XDG_CONFIG_HOME=${CMAKE_CURRENT_BINARY_DIR}/testconfig;XDG_DATA_HOME=${CMAKE_CURRENT_BINARY_DIR}/testconfig")
 set_tests_properties(song PROPERTIES FIXTURES_SETUP song)
 set_tests_properties(dialog PROPERTIES RESOURCE_LOCK config)
-set_tests_properties(patterns panel_samples panel_instruments PROPERTIES RESOURCE_LOCK config)
+set_tests_properties(patterns panel_samples panel_instruments bars PROPERTIES RESOURCE_LOCK config)

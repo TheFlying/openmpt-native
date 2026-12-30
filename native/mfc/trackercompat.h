@@ -101,8 +101,8 @@ using mpt::WriteCStringBuf;
 namespace log::Trace
 {
 inline bool Enable(std::size_t) { return false; }
-enum class ThreadKind { GUI, Audio, Notify };
-inline constexpr auto ThreadKindGUI = ThreadKind::GUI, ThreadKindAudio = ThreadKind::Audio, ThreadKindNotify = ThreadKind::Notify;
+enum class ThreadKind { GUI, Audio, Notify, WatchDir };
+inline constexpr auto ThreadKindGUI = ThreadKind::GUI, ThreadKindAudio = ThreadKind::Audio, ThreadKindNotify = ThreadKind::Notify, ThreadKindWatchdir = ThreadKind::WatchDir;
 inline void SetThreadId(ThreadKind, uint32) {}
 }
 }  // namespace mpt

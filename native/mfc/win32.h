@@ -200,6 +200,9 @@ using LV_DISPINFO = NMLVDISPINFO;
 struct NMCUSTOMDRAW { NMHDR hdr; DWORD dwDrawStage; HDC hdc; RECT rc; DWORD_PTR dwItemSpec; UINT uItemState; LPARAM lItemlParam; };
 struct NMLVCUSTOMDRAW { NMCUSTOMDRAW nmcd; COLORREF clrText, clrTextBk; int iSubItem; };
 struct TVITEM { UINT mask; HTREEITEM hItem; UINT state, stateMask; LPTSTR pszText; int cchTextMax, iImage, iSelectedImage, cChildren; LPARAM lParam; };
+struct NMTREEVIEW { NMHDR hdr; UINT action; TVITEM itemOld, itemNew; POINT ptDrag; };
+using LPNMTREEVIEW = NMTREEVIEW *;
+struct NMTVDISPINFO { NMHDR hdr; TVITEM item; };
 struct NMITEMACTIVATE { NMHDR hdr; int iItem, iSubItem; UINT uNewState, uOldState, uChanged; POINT ptAction; LPARAM lParam; UINT uKeyFlags; };
 struct TBBUTTON { int iBitmap, idCommand; BYTE fsState, fsStyle; DWORD_PTR dwData; INT_PTR iString; };
 struct TBBUTTONINFO { UINT cbSize; DWORD dwMask; int idCommand, iImage; BYTE fsState, fsStyle; WORD cx; DWORD_PTR lParam; LPTSTR pszText; int cchText; };
@@ -307,6 +310,7 @@ inline LONG SetWindowLong(HWND hwnd, int index, LONG value) { return static_cast
 // Input, menus
 
 SHORT GetKeyState(int vk);
+HWND WindowFromPoint(POINT pt);
 SHORT GetAsyncKeyState(int vk);
 BOOL GetKeyboardState(BYTE *state);
 UINT MapVirtualKey(UINT code, UINT type);
@@ -522,6 +526,24 @@ BOOL DeleteFile(const char *name);
 HANDLE CreateFile(const char *name, DWORD access, DWORD share, void *security, DWORD disposition, DWORD attributes, HANDLE tmpl);
 BOOL CloseHandle(HANDLE handle);
 DWORD GetFileAttributes(const char *name);
+
+// Events and changes of folders
+HANDLE CreateEvent(void *security, BOOL manualReset, BOOL signaled, LPCTSTR name);
+BOOL SetEvent(HANDLE event);
+HANDLE FindFirstChangeNotification(const char *path, BOOL subtree, DWORD filter);
+BOOL FindNextChangeNotification(HANDLE handle);
+BOOL FindCloseChangeNotification(HANDLE handle);
+DWORD WaitForMultipleObjects(DWORD count, const HANDLE *handles, BOOL all, DWORD timeout);
+HANDLE GetCurrentThread();
+BOOL SetThreadPriority(HANDLE thread, int priority);
+
+struct SHFILEOPSTRUCT { HWND hwnd; UINT wFunc; LPCTSTR pFrom, pTo; WORD fFlags; BOOL fAnyOperationsAborted; HANDLE hNameMappings; LPCTSTR lpszProgressTitle; };
+int SHFileOperation(SHFILEOPSTRUCT *operation);
+std::vector<std::wstring> GetMountedFolders();  // Instead of drives. All of them end with a slash.
+HICON GetFolderIcon(LPCTSTR path);
+BOOL PathMatchSpec(LPCTSTR file, LPCTSTR pattern);
+struct STGMEDIUM { DWORD tymed; HGLOBAL hGlobal; };
+
 HANDLE FindFirstFile(const char *pattern, WIN32_FIND_DATA *data);
 BOOL FindNextFile(HANDLE find, WIN32_FIND_DATA *data);
 BOOL FindClose(HANDLE find);
@@ -548,6 +570,7 @@ void NotifyWinEvent(DWORD event, HWND hwnd, LONG object, LONG child);
 
 #define _CVTBUFSIZE (309 + 40)
 using errno_t = int;
+inline int _tcsncmp(const TCHAR *a, const TCHAR *b, size_t n) { return ::wcsncmp(a, b, n); }
 inline int _tcsicmp(const TCHAR *a, const TCHAR *b) { return ::wcscasecmp(a, b); }
 double _tcstod(const TCHAR *str, TCHAR **end);
 inline int _ttoi(const TCHAR *s) { return static_cast<int>(::wcstol(s, nullptr, 10)); }
@@ -555,6 +578,14 @@ inline double _tstof(const TCHAR *s) { return _tcstod(s, nullptr); }
 // All uses in OpenMPT write into arrays
 template <size_t N, typename... Args>
 int _stprintf(TCHAR (&buffer)[N], const TCHAR *format, Args... args) { return ::swprintf(buffer, N, format, args...); }
+template <typename... Args>
+int _sntprintf(TCHAR *buffer, size_t size, const TCHAR *format, Args... args)
+{
+	std::wstring native{format};  // %s stands for TCHAR here
+	for(size_t pos = 0; (pos = native.find(L"%s", pos)) != std::wstring::npos;)
+		native.insert(pos + 1, 1, L'l');
+	return ::swprintf(buffer, size, native.c_str(), args...);
+}
 inline TCHAR *_tcscpy(TCHAR *d, const TCHAR *s) { return ::wcscpy(d, s); }
 inline HRESULT EnableThemeDialogTexture(HWND, DWORD) { return 0; }
 using LPINT = int *;

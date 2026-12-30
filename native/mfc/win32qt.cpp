@@ -4,6 +4,7 @@
 
 #include <QApplication>
 #include <QClipboard>
+#include <QCollator>
 #include <QCursor>
 #include <QDateTime>
 #include <QDesktopServices>
@@ -23,10 +24,12 @@
 #include <QMessageBox>
 #include <QMimeData>
 #include <QPointer>
+#include <QRegularExpression>
 #include <QSaveFile>
 #include <QScreen>
 #include <QScrollBar>
 #include <QStandardPaths>
+#include <QStorageInfo>
 #include <QStatusBar>
 #include <QStyle>
 #include <QThread>
@@ -36,6 +39,10 @@
 #include <algorithm>
 #include <cstdio>
 #include <locale.h>
+#include <sys/eventfd.h>
+#include <sys/inotify.h>
+#include <sys/poll.h>
+#include <sys/resource.h>
 #include <sys/sysinfo.h>
 #include <unistd.h>
 
@@ -111,6 +118,11 @@ static QWidget *Client(HWND hwnd)
 	return widget;
 }
 
+HWND WindowFromPoint(POINT pt)
+{
+	ControlHost *host = ControlHost::Nearest(QApplication::widgetAt(pt.x, pt.y));
+	return host ? host->Handle() : nullptr;
+}
 BOOL IsWindow(HWND hwnd) { return Widget(hwnd) != nullptr; }
 BOOL IsWindowVisible(HWND hwnd) { const QWidget *w = Widget(hwnd); return w && w->isVisible(); }
 BOOL IsWindowEnabled(HWND hwnd) { const QWidget *w = Widget(hwnd); return w && w->isEnabled(); }
@@ -267,7 +279,11 @@ BOOL DestroyWindow(HWND hwnd)
 		host->Dispatch(WM_MDIACTIVATE, reinterpret_cast<WPARAM>(hwnd), 0);
 	const std::function<void(ControlHost *)> announce = [&](ControlHost *h) { h->Dispatch(WM_DESTROY); for(ControlHost *c : h->Children()) announce(c); };
 	const std::function<void(ControlHost *)> detach = [&](ControlHost *h) { for(ControlHost *c : h->Children()) detach(c); h->Detach(); };
+	// The window loses the focus while everything in it still exists
+	if(QWidget *focus = QApplication::focusWidget(); focus && (focus == widget || widget->isAncestorOf(focus)))
+		focus->clearFocus();
 	announce(host);
+	host->Dispatch(WM_NCDESTROY);
 	widget->hide();
 	detach(host);
 	if(auto sub = qobject_cast<QMdiSubWindow *>(widget))
@@ -442,7 +458,11 @@ LONG_PTR SetWindowLongPtr(HWND hwnd, int index, LONG_PTR value)
 		if(index == GWL_STYLE)
 			host->m_style = static_cast<DWORD>(value);
 		else if(index == GWL_EXSTYLE)
+		{
 			host->m_exStyle = static_cast<DWORD>(value);
+			if((value ^ old) & WS_EX_ACCEPTFILES)
+				host->Wnd()->DragAcceptFiles((value & WS_EX_ACCEPTFILES) != 0);
+		}
 		else if(index == GWLP_USERDATA)
 			host->m_userData = value;
 	}
@@ -716,6 +736,8 @@ protected:
 	bool eventFilter(QObject *object, QEvent *event) override
 	{
 		const auto type = event->type();
+		if(g_capture && (type == QEvent::MouseMove || type == QEvent::MouseButtonPress || type == QEvent::MouseButtonRelease || type == QEvent::MouseButtonDblClick) && Redirect(object, static_cast<QMouseEvent *>(event)))
+			return true;
 		if(type == QEvent::ApplicationDeactivate)
 			std::fill(std::begin(g_keys), std::end(g_keys), BYTE(0));
 		if(type == QEvent::MouseButtonPress || type == QEvent::MouseMove || type == QEvent::Wheel)
@@ -779,6 +801,22 @@ protected:
 	}
 
 private:
+	// A window with SetCapture receives all messages of the mouse, wherever it is
+	static bool Redirect(QObject *object, QMouseEvent *event)
+	{
+		auto target = dynamic_cast<MfcWidget *>(Widget(g_capture));
+		if(!target || !target->isVisible())
+		{
+			g_capture = nullptr;
+			return false;
+		}
+		auto widget = qobject_cast<QWidget *>(object);
+		if(!widget || widget == target->viewport() || QApplication::activePopupWidget() || widget->window() != target->window())
+			return false;
+		QMouseEvent copy{event->type(), target->viewport()->mapFromGlobal(event->globalPosition()), event->globalPosition(), event->button(), event->buttons(), event->modifiers(), event->pointingDevice()};
+		QCoreApplication::sendEvent(target->viewport(), &copy);
+		return true;
+	}
 	bool m_done = false, m_consumed = false, m_wasDown = false;
 };
 }  // namespace
@@ -832,7 +870,11 @@ HCURSOR SetCursor(HCURSOR cursor)
 {
 	static HCURSOR current = nullptr;
 	if(QWidget *w = Client(g_cursorWindow); w && cursor && cursor->cursor)
+	{
 		w->setCursor(*static_cast<QCursor *>(cursor->cursor.get()));
+		if(auto own = dynamic_cast<MfcWidget *>(Widget(g_cursorWindow)))
+			own->setCursor(*static_cast<QCursor *>(cursor->cursor.get()));  // Around the client area
+	}
 	return std::exchange(current, cursor);
 }
 
@@ -884,7 +926,12 @@ HICON LoadIcon(HINSTANCE, LPCTSTR name)
 	icon->image = std::make_shared<QImage>(LoadPicture(static_cast<int>(reinterpret_cast<uintptr_t>(name)), "ICON"));
 	return icon;
 }
-BOOL DestroyIcon(HICON) { return TRUE; }
+BOOL DestroyIcon(HICON icon)
+{
+	if(icon && !icon->stock)
+		delete icon;
+	return TRUE;
+}
 
 ////////////////////////////////////////////////////////////////////////////////
 // Menus
@@ -1613,13 +1660,125 @@ HANDLE CreateFile(const char *name, DWORD access, DWORD, void *, DWORD dispositi
 		return INVALID_HANDLE_VALUE;
 	return file.release();
 }
-BOOL CloseHandle(HANDLE handle) { if(handle && handle != INVALID_HANDLE_VALUE) delete static_cast<QFile *>(handle); return TRUE; }
+
+// Everything that can be waited for is a file descriptor of the kernel. Its handle is distinguished from
+// the one of a file by the lowest bit.
+static HANDLE DescriptorHandle(int fd) { return fd < 0 ? nullptr : reinterpret_cast<HANDLE>((static_cast<intptr_t>(fd) << 1) | 1); }
+static int Descriptor(HANDLE handle) { return static_cast<int>(reinterpret_cast<intptr_t>(handle) >> 1); }
+static bool IsDescriptor(HANDLE handle) { return handle != INVALID_HANDLE_VALUE && (reinterpret_cast<intptr_t>(handle) & 1); }
+
+HANDLE CreateEvent(void *, BOOL, BOOL signaled, LPCTSTR) { return DescriptorHandle(::eventfd(signaled ? 1 : 0, EFD_CLOEXEC | EFD_NONBLOCK)); }  // Always resets itself
+BOOL SetEvent(HANDLE event)
+{
+	const uint64_t one = 1;
+	return IsDescriptor(event) && ::write(Descriptor(event), &one, sizeof(one)) == sizeof(one);
+}
+HANDLE FindFirstChangeNotification(const char *path, BOOL, DWORD)
+{
+	const int fd = ::inotify_init1(IN_CLOEXEC | IN_NONBLOCK);
+	if(fd < 0)
+		return INVALID_HANDLE_VALUE;
+	if(::inotify_add_watch(fd, path, IN_CREATE | IN_DELETE | IN_MOVED_FROM | IN_MOVED_TO | IN_ONLYDIR) < 0)
+	{
+		::close(fd);
+		return INVALID_HANDLE_VALUE;
+	}
+	return DescriptorHandle(fd);
+}
+static void Drain(int fd)
+{
+	char buffer[4096];
+	while(::read(fd, buffer, sizeof(buffer)) > 0) {}
+}
+BOOL FindNextChangeNotification(HANDLE handle) { Drain(Descriptor(handle)); return TRUE; }
+BOOL FindCloseChangeNotification(HANDLE handle) { return CloseHandle(handle); }
+DWORD WaitForMultipleObjects(DWORD count, const HANDLE *handles, BOOL, DWORD timeout)
+{
+	std::vector<pollfd> list;
+	for(DWORD i = 0; i < count; i++)
+		list.push_back({Descriptor(handles[i]), POLLIN, 0});
+	int ready = 0;
+	do
+		ready = ::poll(list.data(), list.size(), timeout == INFINITE ? -1 : static_cast<int>(std::min<DWORD>(timeout, 0x7FFFFFFF)));
+	while(ready < 0 && errno == EINTR);
+	if(!ready)
+		return WAIT_TIMEOUT;
+	for(DWORD i = 0; ready > 0 && i < count; i++)
+	{
+		if(!list[i].revents)
+			continue;
+		Drain(list[i].fd);
+		return WAIT_OBJECT_0 + i;
+	}
+	return 0xFFFFFFFF;
+}
+HANDLE GetCurrentThread() { return nullptr; }
+BOOL SetThreadPriority(HANDLE, int priority) { return priority >= 0 || !::setpriority(PRIO_PROCESS, static_cast<id_t>(::gettid()), 10); }  // Only used by the current thread
+
+BOOL CloseHandle(HANDLE handle)
+{
+	if(IsDescriptor(handle))
+		return !::close(Descriptor(handle));
+	if(handle && handle != INVALID_HANDLE_VALUE)
+		delete static_cast<QFile *>(handle);
+	return TRUE;
+}
+
+// Only used to delete files. Asks first, like the file manager of Windows.
+int SHFileOperation(SHFILEOPSTRUCT *operation)
+{
+	if(operation->wFunc != FO_DELETE)
+		return 1;
+	const QString path = FromWide(operation->pFrom);
+	const bool trash = operation->fFlags & FOF_ALLOWUNDO;
+	const QString question = (trash ? QStringLiteral("Do you want to move this file to the trash?\n%1") : QStringLiteral("Do you want to permanently delete this file?\n%1")).arg(path);
+	if(MessageBox(operation->hwnd, question.toStdWString().c_str(), L"OpenMPT", MB_YESNO | MB_ICONQUESTION) != IDYES)
+	{
+		operation->fAnyOperationsAborted = TRUE;
+		return 0;
+	}
+	if(trash ? QFile::moveToTrash(path) : QFile::remove(path))
+		return 0;
+	MessageBox(operation->hwnd, (trash ? L"The file could not be moved to the trash." : L"The file could not be deleted."), L"OpenMPT", MB_OK | MB_ICONERROR);
+	return 1;
+}
+std::vector<std::wstring> GetMountedFolders()
+{
+	QStringList folders{"/", QDir::homePath()};
+	for(const QStorageInfo &volume : QStorageInfo::mountedVolumes())
+	{
+		const QString path = volume.rootPath();
+		if(volume.isValid() && (path.startsWith("/mnt/") || path.startsWith("/media/") || path.startsWith("/run/media/")))
+			folders.push_back(path);
+	}
+	folders.removeDuplicates();
+	std::vector<std::wstring> result;
+	for(const QString &folder : folders)
+		result.push_back((folder.endsWith('/') ? folder : folder + '/').toStdWString());
+	return result;
+}
+HICON GetFolderIcon(LPCTSTR path)
+{
+	const bool home = FromWide(path) == QDir::homePath() + '/';
+	auto icon = new IconObject;
+	icon->image = std::make_shared<QImage>(QApplication::style()->standardIcon(home ? QStyle::SP_DirHomeIcon : QStyle::SP_DriveHDIcon).pixmap(16, 16).toImage().convertToFormat(QImage::Format_ARGB32_Premultiplied));
+	return icon;
+}
+BOOL PathMatchSpec(LPCTSTR file, LPCTSTR pattern)
+{
+	const QRegularExpression expression{QRegularExpression::wildcardToRegularExpression(FromWide(pattern), QRegularExpression::NonPathWildcardConversion), QRegularExpression::CaseInsensitiveOption};
+	return expression.match(FromWide(file)).hasMatch();
+}
 
 namespace { struct Search { QFileInfoList files; qsizetype next = 0; }; }
 HANDLE FindFirstFile(const char *pattern, WIN32_FIND_DATA *data)
 {
 	const QFileInfo info{NativePath(pattern)};
-	auto search = new Search{info.absoluteDir().entryInfoList({info.fileName()}, QDir::AllEntries | QDir::Hidden | QDir::NoDotAndDotDot)};
+	const QDir dir = info.absoluteDir();
+	const bool everything = info.fileName() == "*.*" || info.fileName() == "*";
+	auto search = new Search{dir.entryInfoList({everything ? QStringLiteral("*") : info.fileName()}, QDir::AllEntries | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot)};
+	if(everything && !dir.isRoot())
+		search->files.prepend(QFileInfo{dir, ".."});
 	if(FindNextFile(search, data))
 		return search;
 	delete search;
@@ -1633,7 +1792,7 @@ BOOL FindNextFile(HANDLE find, WIN32_FIND_DATA *data)
 	const QFileInfo &info = search.files[search.next++];
 	*data = {};
 	const uint64_t size = static_cast<uint64_t>(info.size()), time = (static_cast<uint64_t>(info.lastModified().toMSecsSinceEpoch()) + 11644473600000ull) * 10000ull;
-	data->dwFileAttributes = info.isDir() ? FILE_ATTRIBUTE_DIRECTORY : FILE_ATTRIBUTE_NORMAL;
+	data->dwFileAttributes = (info.isDir() ? FILE_ATTRIBUTE_DIRECTORY : FILE_ATTRIBUTE_NORMAL) | (info.fileName().startsWith('.') && info.fileName() != ".." ? FILE_ATTRIBUTE_HIDDEN : 0);
 	data->nFileSizeLow = static_cast<DWORD>(size);
 	data->nFileSizeHigh = static_cast<DWORD>(size >> 32);
 	data->ftLastWriteTime = {static_cast<DWORD>(time), static_cast<DWORD>(time >> 32)};
@@ -1727,6 +1886,17 @@ int GetLocaleInfo(LCID, UINT type, TCHAR *buffer, int size)
 }
 static int Compare(DWORD flags, const QString &a, const QString &b)
 {
+	if(flags & SORT_DIGITSASNUMBERS)
+	{
+		static QCollator collator = [] {
+			QCollator c{QLocale{}.language() == QLocale::C ? QLocale{QLocale::English} : QLocale{}};  // There are no rules for "C"
+			c.setNumericMode(true);
+			c.setCaseSensitivity(Qt::CaseInsensitive);
+			return c;
+		}();
+		const int order = collator.compare(a, b);
+		return order < 0 ? CSTR_LESS_THAN : order > 0 ? CSTR_GREATER_THAN : CSTR_EQUAL;
+	}
 	const int order = QString::localeAwareCompare((flags & NORM_IGNORECASE) ? a.toCaseFolded() : a, (flags & NORM_IGNORECASE) ? b.toCaseFolded() : b);
 	return order < 0 ? CSTR_LESS_THAN : order > 0 ? CSTR_GREATER_THAN : CSTR_EQUAL;
 }

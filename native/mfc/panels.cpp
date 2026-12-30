@@ -7,6 +7,7 @@
 #include <QColorDialog>
 #include <QHelpEvent>
 #include <QLayout>
+#include <QMainWindow>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPointer>
@@ -215,18 +216,71 @@ public:
 
 	static constexpr int arrowWidth = 15;
 	bool HasArrow(const Button &b) const { return (b.style & TBSTYLE_DROPDOWN) && (extendedStyle & TBSTYLE_EX_DRAWDDARROWS); }
+	int WidthOf(const Button &b) const
+	{
+		return (b.state & TBSTATE_HIDDEN) ? 0 : (b.style & TBSTYLE_SEP) ? (b.width ? b.width : 8) : (b.width ? b.width : buttonSize.width()) + (HasArrow(b) ? arrowWidth : 0);
+	}
 	QRect RectOf(size_t index) const
 	{
-		int x = 0;
+		int x = margin, y = margin;
 		for(size_t i = 0; i <= index; i++)
 		{
 			const Button &b = buttons[i];
-			const int width = (b.state & TBSTATE_HIDDEN) ? 0 : (b.style & TBSTYLE_SEP) ? (b.width ? b.width : 8) : (b.width ? b.width : buttonSize.width()) + (HasArrow(b) ? arrowWidth : 0);
+			const int width = WidthOf(b);
 			if(i == index)
-				return {x, 0, width, buttonSize.height()};
+				return {x, y, width, buttonSize.height()};
 			x += width;
+			if(b.state & TBSTATE_WRAP)
+			{
+				x = margin;
+				y += buttonSize.height();
+			}
 		}
 		return {};
+	}
+	// Starts new lines so that no button is outside of the given width, if possible at a divider. Returns the size that is needed.
+	QSize Wrap(int available)
+	{
+		for(Button &b : buttons)
+			b.state &= ~static_cast<UINT>(TBSTATE_WRAP);
+		const auto isDivider = [](const Button &b) { return (b.style & TBSTYLE_SEP) && !b.id && !(b.state & TBSTATE_HIDDEN); };
+		int x = 0;
+		for(size_t i = 0; i < buttons.size(); i++)
+		{
+			x += WidthOf(buttons[i]);
+			if(x <= available - 2 * margin || !i)
+				continue;
+			size_t last = i;
+			while(last > 0 && !isDivider(buttons[last]) && !(buttons[last].state & TBSTATE_WRAP))
+				last--;
+			if(!isDivider(buttons[last]) || (buttons[last].state & TBSTATE_WRAP))
+			{
+				if(buttons[i - 1].state & TBSTATE_WRAP)
+					continue;
+				last = i - 1;
+			}
+			buttons[last].state |= TBSTATE_WRAP;
+			x = 0;
+			i = last;
+		}
+		QRect all;
+		for(size_t i = 0; i < buttons.size(); i++)
+		{
+			if(!(buttons[i].state & TBSTATE_HIDDEN))
+				all |= RectOf(i);
+		}
+		// Controls inside of the tool bar have the number of the gap that is reserved for them
+		for(size_t i = 0; i < buttons.size(); i++)
+		{
+			const Button &b = buttons[i];
+			if(ControlHost *control = (b.style & TBSTYLE_SEP) && b.id ? ControlHost::Find(this, b.id) : nullptr)
+			{
+				const QRect rect = RectOf(i);
+				control->m_widget->move(rect.left(), rect.top() + std::max((rect.height() - control->m_widget->height()) / 2, 0));
+			}
+		}
+		update();
+		return {all.right() + 1 + margin, all.bottom() + 1 + margin};
 	}
 	Button *Find(int id)
 	{
@@ -251,6 +305,7 @@ public:
 		}
 	}
 
+	int margin = 0;
 	std::vector<Button> buttons;
 	QSize buttonSize{23, 22};
 	HIMAGELIST images = nullptr, disabledImages = nullptr;
@@ -269,6 +324,8 @@ protected:
 				continue;
 			if(b.style & TBSTYLE_SEP)
 			{
+				if(b.id || (b.state & TBSTATE_WRAP))
+					continue;
 				p.setPen(dark ? QColor{0x58, 0x58, 0x58} : QColor{0xC4, 0xC4, 0xC4});
 				p.drawLine(rect.center().x(), rect.top() + 2, rect.center().x(), rect.bottom() - 2);
 				continue;
@@ -413,6 +470,272 @@ BOOL CToolBarCtrl::GetItemRect(int index, RECT *rect) const
 	return TRUE;
 }
 BOOL CToolBarCtrl::GetRect(int id, RECT *rect) const { return GetItemRect(CommandToIndex(static_cast<UINT>(id)), rect); }
+
+////////////////////////////////////////////////////////////////////////////////
+// Bars at the edges of the main window
+
+// Fills the main window and arranges the bars around the documents
+class DockSite : public QWidget
+{
+public:
+	explicit DockSite(QWidget *parent) : QWidget{parent} {}
+
+	static DockSite *Of(const CWnd *frame)
+	{
+		auto window = Native<QMainWindow>(frame);
+		return window ? dynamic_cast<DockSite *>(window->centralWidget()) : nullptr;
+	}
+	void Arrange()
+	{
+		if(m_arranging)
+			return;
+		m_arranging = true;
+		QRect area = rect();
+		std::vector<CControlBar *> bars;
+		for(QObject *child : children())
+		{
+			auto widget = qobject_cast<QWidget *>(child);
+			ControlHost *host = ControlHost::Of(widget);
+			if(auto bar = host ? dynamic_cast<CControlBar *>(host->m_wnd) : nullptr; bar && !widget->isHidden())
+				bars.push_back(bar);
+		}
+		FromQt([&] {
+			for(CControlBar *bar : bars)
+			{
+				const DWORD side = bar->GetBarStyle() & CBRS_ALIGN_ANY;
+				const bool horizontal = side & (CBRS_ALIGN_TOP | CBRS_ALIGN_BOTTOM);
+				const CSize size = (bar->GetBarStyle() & CBRS_SIZE_DYNAMIC) ? bar->CalcDynamicLayout(-1, horizontal ? LM_HORZ | LM_HORZDOCK | LM_COMMIT : LM_VERTDOCK | LM_COMMIT) : bar->CalcFixedLayout(FALSE, horizontal);
+				QRect place = area;
+				if(horizontal)
+				{
+					const int height = std::min<int>(size.cy, area.height());
+					place = side == CBRS_ALIGN_BOTTOM ? QRect{area.left(), area.bottom() + 1 - height, area.width(), height} : QRect{area.left(), area.top(), area.width(), height};
+					area.setTop(side == CBRS_ALIGN_BOTTOM ? area.top() : area.top() + height);
+					area.setHeight(side == CBRS_ALIGN_BOTTOM ? area.height() - height : area.height());
+				} else
+				{
+					const int width = std::min<int>(size.cx, area.width());
+					place = side == CBRS_ALIGN_RIGHT ? QRect{area.right() + 1 - width, area.top(), width, area.height()} : QRect{area.left(), area.top(), width, area.height()};
+					if(side == CBRS_ALIGN_RIGHT)
+						area.setRight(area.right() - width);
+					else
+						area.setLeft(area.left() + width);
+				}
+				ToWidget(bar->m_hWnd)->setGeometry(place);
+			}
+		});
+		if(content)
+			content->setGeometry(area);
+		m_arranging = false;
+	}
+
+	QPointer<QWidget> content;
+
+protected:
+	void resizeEvent(QResizeEvent *) override { Arrange(); }
+
+private:
+	bool m_arranging = false;
+};
+QWidget *CreateDockSite(QWidget *window, QWidget *content)
+{
+	auto site = new DockSite{window};
+	content->setParent(site);
+	site->content = content;
+	return site;
+}
+void CFrameWnd::RecalcLayout(BOOL) { if(DockSite *site = DockSite::Of(this)) site->Arrange(); }
+void CFrameWnd::ShowControlBar(CControlBar *bar, BOOL show, BOOL)
+{
+	bar->DelayShow(show);
+	RecalcLayout();
+}
+BOOL CFrameWnd::OnBarCheck(UINT id)
+{
+	ControlHost *host = ControlHost::Of(m_hWnd), *control = host ? ControlHost::Find(host->m_widget, static_cast<int>(id)) : nullptr;
+	auto bar = control ? dynamic_cast<CControlBar *>(control->m_wnd) : nullptr;
+	if(!bar)
+		return FALSE;
+	ShowControlBar(bar, !bar->IsVisible(), FALSE);
+	return TRUE;
+}
+void CFrameWnd::OnUpdateControlBarMenu(CCmdUI *ui)
+{
+	ControlHost *host = ControlHost::Of(m_hWnd), *control = host ? ControlHost::Find(host->m_widget, static_cast<int>(ui->m_nID)) : nullptr;
+	auto bar = control ? dynamic_cast<CControlBar *>(control->m_wnd) : nullptr;
+	ui->Enable(bar != nullptr);
+	ui->SetCheck(bar && bar->IsVisible());
+}
+
+// Uses the names of MFC, but only remembers which bars are visible because they cannot be moved
+static std::vector<CControlBar *> Bars(const CFrameWnd *frame)
+{
+	std::vector<CControlBar *> bars;
+	if(ControlHost *host = ControlHost::Of(frame->m_hWnd))
+	{
+		for(ControlHost *child : host->Children())
+		{
+			if(auto bar = dynamic_cast<CControlBar *>(child->m_wnd))
+				bars.push_back(bar);
+		}
+	}
+	return bars;
+}
+void CFrameWnd::LoadBarState(LPCTSTR name)
+{
+	CWinApp *app = AfxGetApp();
+	for(CControlBar *bar : Bars(this))
+	{
+		CString section;
+		section.Format(L"%s-Bar%d", name, bar->GetDlgCtrlID());
+		if(!app->GetProfileInt(section, L"Visible", 1))
+			bar->DelayShow(FALSE);
+	}
+}
+void CFrameWnd::SaveBarState(LPCTSTR name) const
+{
+	CWinApp *app = AfxGetApp();
+	for(CControlBar *bar : Bars(this))
+	{
+		CString section;
+		section.Format(L"%s-Bar%d", name, bar->GetDlgCtrlID());
+		app->WriteProfileInt(section, L"Visible", bar->IsVisible());
+	}
+}
+
+CSize CControlBar::CalcFixedLayout(BOOL, BOOL) { return {}; }
+CSize CControlBar::CalcDynamicLayout(int, DWORD mode) { return CalcFixedLayout(mode & LM_STRETCH, mode & LM_HORZ); }
+BOOL CControlBar::IsVisible() const { return IsWindow(m_hWnd) && !ToWidget(m_hWnd)->isHidden(); }
+
+BOOL CToolBar::Create(CWnd *parent, DWORD style, UINT id) { return CreateEx(parent, 0, style, {}, id); }
+BOOL CToolBar::CreateEx(CWnd *parent, DWORD, DWORD style, CRect, UINT id)
+{
+	DockSite *site = DockSite::Of(parent);
+	if(!site)
+		return FALSE;
+	SetBarStyle(style & 0xFFFF);
+	auto bar = new ToolBarWidget{site};
+	bar->margin = 3;
+	bar->setVisible(style & WS_VISIBLE);
+	return SubclassWindow((new ControlHost{bar, static_cast<int>(id), style, L"ToolbarWindow32"})->Handle());
+}
+BOOL CToolBar::SetButtons(const UINT *ids, int count)
+{
+	auto bar = Native<ToolBarWidget>(this);
+	if(!bar)
+		return FALSE;
+	bar->buttons.clear();
+	for(int i = 0, image = 0; i < count; i++)
+	{
+		if(ids[i])
+			bar->buttons.push_back({static_cast<int>(ids[i]), image++, TBSTYLE_BUTTON, TBSTATE_ENABLED, 0});
+		else
+			bar->buttons.push_back({0, 0, TBSTYLE_SEP, TBSTATE_ENABLED, 8});
+	}
+	return TRUE;
+}
+// The style of a button contains its state in the upper half. The bit for enabled buttons is inverted.
+static ToolBarWidget::Button *ButtonAt(const CToolBar *wnd, int index)
+{
+	auto bar = Native<ToolBarWidget>(wnd);
+	return bar && index >= 0 && static_cast<size_t>(index) < bar->buttons.size() ? &bar->buttons[static_cast<size_t>(index)] : nullptr;
+}
+UINT CToolBar::GetButtonStyle(int index) const
+{
+	const auto b = ButtonAt(this, index);
+	return b ? (b->style & 0xFFFF) | ((b->state ^ TBSTATE_ENABLED) << 16) : 0;
+}
+void CToolBar::SetButtonStyle(int index, UINT style)
+{
+	auto b = ButtonAt(this, index);
+	if(!b || GetButtonStyle(index) == style)
+		return;
+	b->style = style & 0xFFFF;
+	b->state = (style >> 16) ^ TBSTATE_ENABLED;
+	ToWidget(m_hWnd)->update();
+}
+void CToolBar::SetButtonInfo(int index, UINT id, UINT style, int image)
+{
+	auto b = ButtonAt(this, index);
+	if(!b)
+		return;
+	b->id = static_cast<int>(id);
+	(style & TBBS_SEPARATOR ? b->width : b->image) = image;
+	SetButtonStyle(index, style);
+	ToWidget(m_hWnd)->update();
+}
+void CToolBar::GetButtonInfo(int index, UINT &id, UINT &style, int &image) const
+{
+	const auto b = ButtonAt(this, index);
+	id = b ? static_cast<UINT>(b->id) : 0;
+	style = GetButtonStyle(index);
+	image = !b ? 0 : (b->style & TBSTYLE_SEP) ? b->width : b->image;
+}
+UINT CToolBar::GetItemID(int index) const { const auto b = ButtonAt(this, index); return b ? static_cast<UINT>(b->id) : 0; }
+int CToolBar::CommandToIndex(UINT id) const { return GetToolBarCtrl().CommandToIndex(id); }
+void CToolBar::GetItemRect(int index, RECT *rect) const { *rect = {}; GetToolBarCtrl().GetItemRect(index, rect); }
+void CToolBar::SetSizes(SIZE button, SIZE) { if(auto bar = Native<ToolBarWidget>(this)) bar->buttonSize = {button.cx, button.cy}; }
+void CToolBar::SetHeight(int height) { if(auto bar = Native<ToolBarWidget>(this)) bar->buttonSize.setHeight(height - 2 * bar->margin); }
+CSize CToolBar::CalcFixedLayout(BOOL, BOOL) { return CalcDynamicLayout(32767, LM_HORZ); }
+CSize CToolBar::CalcDynamicLayout(int length, DWORD)
+{
+	auto bar = Native<ToolBarWidget>(this);
+	if(!bar)
+		return {};
+	const QSize size = bar->Wrap(length < 0 ? 32767 : length);
+	return {size.width(), size.height()};
+}
+
+namespace
+{
+struct ToolCmdUI : CCmdUI
+{
+	ToolBarWidget *bar = nullptr;
+	bool enableChanged = false;
+	void Enable(BOOL on) override { enableChanged = true; bar->SetState(static_cast<int>(m_nID), on ? TBSTATE_ENABLED : 0, TBSTATE_ENABLED); }
+	void SetCheck(int check) override { bar->SetState(static_cast<int>(m_nID), check ? TBSTATE_CHECKED : 0, TBSTATE_CHECKED); }
+};
+}  // namespace
+void CToolBar::OnUpdateCmdUI(CFrameWnd *frame, BOOL disable)
+{
+	auto bar = Native<ToolBarWidget>(this);
+	for(size_t i = 0; bar && i < bar->buttons.size(); i++)
+	{
+		const auto b = bar->buttons[i];
+		if((b.style & TBSTYLE_SEP) || (b.state & TBSTATE_HIDDEN))
+			continue;
+		ToolCmdUI ui;
+		ui.m_nID = static_cast<UINT>(b.id);
+		ui.m_nIndex = static_cast<UINT>(i);
+		ui.m_pOther = this;
+		ui.bar = bar;
+		frame->OnCmdMsg(ui.m_nID, CN_UPDATE_COMMAND_UI, &ui, nullptr);
+		if(!ui.enableChanged && disable)
+		{
+			AFX_CMDHANDLERINFO info{};
+			ui.Enable(frame->OnCmdMsg(ui.m_nID, CN_COMMAND, nullptr, &info));
+		}
+	}
+}
+
+BOOL CDialogBar::Create(CWnd *parent, UINT id, UINT style, UINT barID)
+{
+	DockSite *site = DockSite::Of(parent);
+	const DialogTemplate *tmpl = FindDialogTemplate(static_cast<int>(id));
+	if(!site || !tmpl)
+		return FALSE;
+	SetBarStyle(style & 0xFFFF);
+	auto bar = new MfcWidget{site};
+	SubclassWindow((new ControlHost{bar, static_cast<int>(barID), tmpl->style | WS_CHILD | WS_VISIBLE, L"AfxControlBar"})->Handle());
+	bar->setFont(DialogFont());
+	bar->viewport()->setFont(DialogFont());
+	for(int i = 0; i < tmpl->numControls; i++)
+		CreateNativeControl(tmpl->controls[i], bar->viewport())->m_widget->setFont(DialogFont());
+	SendMessage(WM_INITDIALOG);
+	bar->UpdateFrame();
+	bar->show();
+	return TRUE;
+}
 
 ////////////////////////////////////////////////////////////////////////////////
 // Divider between the upper and lower half of a document window

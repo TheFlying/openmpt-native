@@ -9,6 +9,11 @@ Usage: adapt.py <repository root> <output directory>
 import pathlib
 import sys
 
+def between(first, end):
+    """A part of a file that is too long to be repeated here: starts with one text and stops before another one"""
+    return lambda text: text[text.index(first):text.index(end)] if text.count(first) == 1 and text.count(end) == 1 else None
+
+
 SUBSTITUTIONS = {
     # long has 64 bits on Linux
     "mptrack/Moddoc.cpp": [
@@ -20,10 +25,7 @@ SUBSTITUTIONS = {
     # File names are not wide strings on Linux
     "mptrack/MainFrm.cpp": [("mpt::winstring path = pathMPT.AsNative();", "mpt::winstring path = pathMPT.ToWide();"),
                              ("mpt::PathString::FromNative(fileName.data())", "mpt::PathString::FromWide(fileName.data())"),
-                             # Not ported yet: tool bar, tree view, start screen
-                             ("	if (!m_wndToolBar.Create(this)) return -1;\n", ""),
-                             ("	if (!m_wndTree.Create(this, IDD_TREEVIEW, TrackerSettings::Instance().treeViewOnLeft ? CBRS_LEFT : CBRS_RIGHT, IDD_TREEVIEW)) return -1;\n", ""),
-                             ("	m_wndToolBar.Init(this);\n	m_wndTree.RecalcLayout();\n", ""),
+                             # Not ported yet: start screen
                              ("const bool shouldLoad = !m_unloading &&", "const bool shouldLoad = false && !m_unloading &&")],
     "mptrack/View_smp.cpp": [("mpt::PathString::FromNative(fileName.data())", "mpt::PathString::FromWide(fileName.data())")],
     "mptrack/View_ins.cpp": [("mpt::PathString::FromNative(fileName.data())", "mpt::PathString::FromWide(fileName.data())")],
@@ -76,6 +78,38 @@ SUBSTITUTIONS = {
         ("IsComponentAvailable(m_PulseAudioSimple)", "IsComponentAvailable(m_PulseaudioSimple)"),
         ("appInfo.SetHWND(*m_pMainWnd);", ""),
     ],
+    "mptrack/View_tre.cpp": [
+        # Version of Windows
+        ('#if MPT_WINNT_AT_LEAST(MPT_WIN_7)', '#if 1'),
+        # File names are not wide strings on Linux
+        ('std::vector<TCHAR> curDir(', 'std::vector<char> curDir('),
+        ('dlsBank.GetFileName().GetFilename().AsNative().c_str(), IMAGE_FOLDER', 'dlsBank.GetFileName().GetFilename().ToCString(), IMAGE_FOLDER'),
+        ('Resolve(file.AsNative().c_str())', 'Resolve(file.ToWide().c_str())'),
+        ('InsLibGetFullPath(hItem).AsNative() + _T(\'\\0\')', 'InsLibGetFullPath(hItem).ToWide() + _T(\'\\0\')'),
+        ('_tcscmp(wfd.cFileName, _T(".."))', 'strcmp(wfd.cFileName, "..")'),
+        ('_tcscmp(wfd.cFileName, _T("."))', 'strcmp(wfd.cFileName, ".")'),
+        ('const auto nativePath = (m_InstrLibPath.AsNative() + wfd.cFileName);', 'const auto nativePath = m_InstrLibPath.ToWide() + mpt::PathString::FromNative(wfd.cFileName).ToWide();'),
+        ('m_fileBrowserEntries.push_back({wfd.cFileName,', 'm_fileBrowserEntries.push_back({mpt::PathString::FromNative(wfd.cFileName).ToWide(),'),
+        ('m_InstrLibPath.GetDirectoryWithDrive().AsNative();', 'm_InstrLibPath.GetDirectoryWithDrive().ToWide();'),
+        ('mpt::PathString::FromNative(prevDir.substr(', 'mpt::PathString::FromWide(prevDir.substr('),
+        ('mpt::PathString::FromNative(prevDir);', 'mpt::PathString::FromWide(prevDir);'),
+        ('sndFile.GetSamplePath(smpID).AsNative());', 'sndFile.GetSamplePath(smpID).ToWide());'),
+        ('SetMidiInstrument(m_itemDrag.val1, mpt::PathString::FromNative(', 'SetMidiInstrument(m_itemDrag.val1, mpt::PathString::FromWide('),
+        ('SetMidiPercussion(m_itemDrag.val1, mpt::PathString::FromNative(', 'SetMidiPercussion(m_itemDrag.val1, mpt::PathString::FromWide('),
+        ('mpt::PathString::FromNative(info->item.pszText)', 'mpt::PathString::FromWide(info->item.pszText)'),
+        ('mpt::PathString file(mpt::PathString::FromNative(fileName.data()));', 'mpt::PathString file(mpt::PathString::FromWide(fileName.data()));'),
+        # The instrument library lists mounted folders instead of drives. The original part is replaced from its first to its last line.
+        (between('\t\t\tTCHAR s[] = _T("?:\\\\");\n', '\t\t// Enumerating Directories and samples/instruments'), """			for(const mpt::winstring &folder : GetMountedFolders())
+			{
+				const HICON icon = GetFolderIcon(folder.c_str());
+				const int imageIndex = icon ? images.Add(icon) : IMAGE_FOLDER;
+				m_fileBrowserEntries.push_back({folder, 0, 0, static_cast<uint32>(imageIndex < 0 ? IMAGE_FOLDER : imageIndex), false});
+				DestroyIcon(icon);
+			}
+		}
+
+"""),
+    ],
     "mptrack/FolderScanner.cpp": [
         ('_tcscmp(m_wfd.cFileName, _T("..")) && _tcscmp(m_wfd.cFileName, _T("."))', 'strcmp(m_wfd.cFileName, "..") && strcmp(m_wfd.cFileName, ".")'),
     ],
@@ -89,6 +123,8 @@ def main():
     for name, substitutions in SUBSTITUTIONS.items():
         text = (root / name).read_text(encoding="utf-8")
         for old, new in substitutions:
+            if callable(old):
+                old = old(text) or sys.exit(f"{name}: the start or end of a part was not found exactly once")
             if text.count(old) != 1:
                 sys.exit(f"{name}: expected exactly one occurrence of {old!r}, found {text.count(old)}")
             text = text.replace(old, new)
