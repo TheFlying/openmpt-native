@@ -102,6 +102,15 @@ std::vector<MidiPortInfo> MidiDeviceManager::EnumerateInputPorts() { return {}; 
 void MidiDeviceManager::UpdateSyncPoint(int64, uint64, double, uint32) {}
 std::unique_ptr<MidiInputHandle> MidiDeviceManager::OpenInput(MidiPortID, IMidiInputCallback *) { return nullptr; }
 MidiInputHandle::~MidiInputHandle() {}
+std::unique_ptr<MidiOutputHandle> MidiDeviceManager::OpenOutput(MidiPortID) { return nullptr; }
+MidiOutputHandle::~MidiOutputHandle() {}
+void MidiOutputHandle::Send(mpt::const_byte_span, int64) {}
+MidiPortInfo MidiDeviceManager::GetPortInfo(const MidiInputHandle &) const { return {}; }
+MidiPortInfo MidiDeviceManager::GetPortInfo(const MidiOutputHandle &) const { return {}; }
+// Songs keep the devices they were saved with
+MidiPortID MidiDeviceManager::FindInputPort(const MidiPortInfo &port) { return port.id; }
+MidiPortID MidiDeviceManager::FindOutputPort(const MidiPortInfo &port) { return port.id; }
+MidiPortID MidiDeviceManager::FindPort(const MidiPortInfo &port, bool) { return port.id; }
 
 // Not ported yet: moving the controls when the size changes. The dialogs keep their original size.
 BEGIN_MESSAGE_MAP(ResizableDialog, DialogBase)

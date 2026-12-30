@@ -39,6 +39,7 @@ add_custom_target(adapt COMMAND ${ADAPT} VERBATIM)
 file(GLOB ENGINE ${ROOT}/common/*.cpp ${ROOT}/soundlib/*.cpp ${ROOT}/soundlib/plugins/*.cpp ${ROOT}/soundlib/plugins/dmo/*.cpp
 	${ROOT}/sounddsp/*.cpp ${ROOT}/unarchiver/*.cpp ${ROOT}/misc/*.cpp ${ROOT}/src/openmpt/*/*.cpp ${ROOT}/tracklib/*.cpp
 	${ROOT}/include/pitch-detection/src/*.cpp)
+set_source_files_properties(${ADAPTED}/mptrack/plugins/MidiInOut.cpp PROPERTIES INCLUDE_DIRECTORIES ${ROOT}/mptrack/plugins)
 foreach(name SoundDevicePulseaudio SoundDevicePulseSimple)
 	list(REMOVE_ITEM ENGINE ${ROOT}/src/openmpt/sounddevice/${name}.cpp)
 	set_source_files_properties(${ADAPTED}/openmpt/sounddevice/${name}.cpp PROPERTIES INCLUDE_DIRECTORIES ${ROOT}/src/openmpt/sounddevice)
@@ -62,7 +63,7 @@ add_executable(openmpt-native $<TARGET_OBJECTS:tracker> ${RESOURCES} ${NATIVE} a
 target_link_libraries(openmpt-native PRIVATE engine Qt6::Widgets)
 if(NATIVE_TESTS)
 	find_package(Qt6 REQUIRED COMPONENTS Test)
-	target_sources(openmpt-native PRIVATE app/BarTest.cpp app/MidiTest.cpp app/BankTest.cpp app/PanelTest.cpp app/PatternTest.cpp app/SettingsTest.cpp)
+	target_sources(openmpt-native PRIVATE app/BarTest.cpp app/MidiTest.cpp app/BankTest.cpp app/ExportTest.cpp app/PanelTest.cpp app/PatternTest.cpp app/SettingsTest.cpp)
 	target_link_libraries(openmpt-native PRIVATE Qt6::Test)
 	target_compile_definitions(openmpt-native PRIVATE NATIVE_TESTS)
 endif()
@@ -110,6 +111,14 @@ add_test(NAME midi COMMAND openmpt-native --miditest ${MIDI}/test.mid)
 set_tests_properties(midi_file PROPERTIES FIXTURES_SETUP midi)
 set_tests_properties(midi PROPERTIES FIXTURES_REQUIRED midi
 	ENVIRONMENT "QT_QPA_PLATFORM=offscreen;PULSE_SERVER=none:;XDG_CONFIG_HOME=${MIDI};XDG_DATA_HOME=${MIDI}")
+foreach(name song midi)
+	set(EXPORT ${CMAKE_CURRENT_BINARY_DIR}/testexport_${name})
+	add_test(NAME export_${name} COMMAND openmpt-native --pictures ${EXPORT} --exporttest $<IF:$<STREQUAL:${name},song>,${SONG},${MIDI}/test.mid>)
+	add_test(NAME export_${name}_file COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/test/check_midi.py ${EXPORT}/export.mid 41 42)
+	set_tests_properties(export_${name} PROPERTIES FIXTURES_SETUP export_${name} FIXTURES_REQUIRED "$<IF:$<STREQUAL:${name},song>,song,midi>"
+		ENVIRONMENT "QT_QPA_PLATFORM=offscreen;PULSE_SERVER=none:;XDG_CONFIG_HOME=${EXPORT};XDG_DATA_HOME=${MIDI}")
+	set_tests_properties(export_${name}_file PROPERTIES FIXTURES_REQUIRED export_${name})
+endforeach()
 add_test(NAME settings COMMAND openmpt-native --settingstest ${SONG})
 set_tests_properties(dialog patterns panel_samples panel_instruments bars settings PROPERTIES FIXTURES_REQUIRED song
 	ENVIRONMENT "QT_QPA_PLATFORM=offscreen;PULSE_SERVER=none:;XDG_CONFIG_HOME=${CMAKE_CURRENT_BINARY_DIR}/testconfig;XDG_DATA_HOME=${CMAKE_CURRENT_BINARY_DIR}/testconfig")

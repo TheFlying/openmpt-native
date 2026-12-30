@@ -35,6 +35,25 @@ SUBSTITUTIONS = {
         ('_T("Unable to load sample:\\n") + fileName.AsNative()', '_T("Unable to load sample:\\n") + fileName.ToWide()'),
     ],
     "mptrack/OPLExport.cpp": [('mpt::PathString::FromNative(MPT_TFORMAT(" ({})")', 'mpt::PathString::FromWide(MPT_TFORMAT(" ({})")')],
+    # Not ported yet: windows of plugins
+    "mptrack/plugins/MidiInOut.cpp": [
+        ("""	// Update selection in editor
+	MidiInOutEditor *editor = dynamic_cast<MidiInOutEditor *>(GetEditor());
+	if(editor != nullptr)
+	{
+		editor->SetCurrentDevice(true, m_inputDevice.id);
+		editor->SetCurrentDevice(false, m_outputDevice.id);
+	}
+""", ""),
+        ("		return new MidiInOutEditor(*this);\n", '		AfxNotImplemented("MidiInOutEditor");\n'),
+        ("""		MidiInOutEditor *editor = dynamic_cast<MidiInOutEditor *>(GetEditor());
+		if(editor != nullptr)
+		{
+			Reporting::Error("MIDI device cannot be opened. Is it open in another application?", "MIDI Input / Output", editor);
+		}
+""", ""),
+    ],
+    "mptrack/mod2midi.cpp": [('mpt::PathString::FromNative(MPT_TFORMAT(" ({})")', 'mpt::PathString::FromWide(MPT_TFORMAT(" ({})")')],
     # Selecting the old pen again relies on HGDIOBJ being void *
     "mptrack/Ctrl_seq.cpp": [("HGDIOBJ oldPen = dc.SelectStockObject(DC_PEN);", "HGDIOBJ oldPen = dc.SelectObject(::GetStockObject(DC_PEN));")],
     "mptrack/TrackerSettings.cpp": [

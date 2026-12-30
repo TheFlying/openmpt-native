@@ -3,10 +3,6 @@
 
 #include "mfcqt.h"
 
-[[noreturn]] void np_1() __asm__("_ZN10CModToMidiC1ER7CModDocP4CWnd");
-void np_1() { AfxNotImplemented("CModToMidi::CModToMidi"); }
-[[noreturn]] void np_2() __asm__("_ZN10CModToMidiD1Ev");
-void np_2() { AfxNotImplemented("CModToMidi::~CModToMidi"); }
 [[noreturn]] void np_3() __asm__("_ZN11SoundDevice15SoundDeviceStubC1ER7ILoggerNS_4InfoENS_7SysInfoE");
 void np_3() { AfxNotImplemented("SoundDevice::SoundDeviceStub::SoundDeviceStub"); }
 [[noreturn]] void np_4() __asm__("_ZN13CRippleBitmapC1Ev");
@@ -55,8 +51,6 @@ void np_24() { AfxNotImplemented("CChannelManagerDlg::Update"); }
 void np_25() { AfxNotImplemented("CMIDIMappingDialog::CMIDIMappingDialog"); }
 [[noreturn]] void np_26() __asm__("_ZN18CMIDIMappingDialogD1Ev");
 void np_26() { AfxNotImplemented("CMIDIMappingDialog::~CMIDIMappingDialog"); }
-[[noreturn]] void np_27() __asm__("_ZN9MidiInOut6CreateER12VSTPluginLibR10CSoundFileR12SNDMIXPLUGIN");
-void np_27() { AfxNotImplemented("MidiInOut::Create"); }
 [[noreturn]] void np_28() __asm__("_ZNK13CTuningDialog17GetModifiedStatusEPKN6Tuning17CTuningCollectionE");
 void np_28() { AfxNotImplemented("CTuningDialog::GetModifiedStatus"); }
 [[noreturn]] void np_29() __asm__("_ZNK18CChannelManagerDlg11IsDisplayedEv");
