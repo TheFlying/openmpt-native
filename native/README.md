@@ -55,3 +55,10 @@ vorbis, libpulse and oneTBB. In the repository root:
 
 `--help` lists the options for checks. `--playtest` needs a sound server and is
 not part of ctest.
+
+## Packages
+
+`cmake --install` puts the program into a folder of its own, with a link in
+`bin`, a menu entry and an icon. `-DNATIVE_TESTS=OFF` leaves out the checks.
+`packaging/arch/PKGBUILD` is the package for Arch Linux. It needs a public
+repository before it can be uploaded to the AUR.
