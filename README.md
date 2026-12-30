@@ -1,7 +1,7 @@
 
 README
 ======
-**VERY IMPORTANT!** This is __**NOT**__ an OFFICIAL port of OpenMPT to Linux! As such, parity between both the official Windows version and this version may not be complete! You have been warned.
+**VERY IMPORTANT!** This is __**NOT**__ an OFFICIAL port of OpenMPT to Linux! As such, parity between both the official Windows version and this version may not be complete! You have been warned. Some features may be implemented differently, or not implemented at all, which is why this project is still very much a work in progress. Plans to implement **yabridge** for Windows VSTs are planned in the future.
 
 OpenMPT and libopenmpt
 ======================
