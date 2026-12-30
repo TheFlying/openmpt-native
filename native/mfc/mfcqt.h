@@ -22,6 +22,7 @@ class QMenuBar;
 class QMouseEvent;
 
 // Thrown by everything that has not been ported yet. Caught where Qt calls into the original code.
+extern std::function<int(const QString &)> g_answerMessages;  // For tests: replaces message boxes
 struct NotPorted { std::string what; };
 
 // Runs a piece of original code from a Qt event. Exceptions must not travel through Qt.

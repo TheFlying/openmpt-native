@@ -720,6 +720,9 @@ protected:
 		if(!vk)
 			return false;
 		const bool down = type != QEvent::KeyRelease;
+		const auto isModifier = [](UINT k) { return (k >= VK_LSHIFT && k <= VK_RMENU) || k == VK_SHIFT || k == VK_CONTROL || k == VK_MENU || k == VK_LWIN || k == VK_RWIN; };
+		if(!isModifier(vk) && key.spontaneous())
+			SyncModifiers(key.modifiers());  // They may have been pressed or released while another program had the focus
 		const bool wasDown = g_keys[vk] & 0x80;
 		if(type != QEvent::KeyPress || !m_done)
 			SetKey(vk, down);
@@ -1695,8 +1698,11 @@ static int Compare(DWORD flags, const QString &a, const QString &b)
 int CompareString(LCID, DWORD flags, LPCTSTR a, int lengthA, LPCTSTR b, int lengthB) { return Compare(flags, QString::fromWCharArray(a, lengthA), QString::fromWCharArray(b, lengthB)); }
 int CompareString(LCID, DWORD flags, const char *a, int lengthA, const char *b, int lengthB) { return Compare(flags, QString::fromLocal8Bit(a, lengthA), QString::fromLocal8Bit(b, lengthB)); }
 
+std::function<int(const QString &)> g_answerMessages;
 int MessageBox(HWND hwnd, LPCTSTR text, LPCTSTR caption, UINT type)
 {
+	if(g_answerMessages)
+		return g_answerMessages(QString::fromWCharArray(text));
 	QWidget *parent = Widget(hwnd);
 	QMessageBox box{parent ? parent->window() : QApplication::activeWindow()};
 	box.setWindowTitle(caption ? FromWide(caption) : QStringLiteral("Error"));

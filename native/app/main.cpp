@@ -66,7 +66,11 @@ static int SelfTest(CSoundFile &sndFile, SAMPLEINDEX smp, CPSRatioCalc &dlg)
 	return ok ? 0 : 1;
 }
 
+static bool g_dark = false;
+bool NativeDarkMode() { return g_dark; }
+
 int PatternTest(CModDoc &modDoc);
+int PlayTest(CModDoc &modDoc);
 
 static CModDoc *FirstDocument()
 {
@@ -128,7 +132,6 @@ int main(int argc, char **argv)
 	// The names of modules must be absolute because OpenMPT changes the current directory
 	const auto absolute = [](const char *path) { return QFile::encodeName(QFileInfo{QFile::decodeName(path)}.absoluteFilePath()); };
 	std::vector<QByteArray> values;
-	bool dark = false;
 	int (*test)(CModDoc &) = nullptr;
 	QString picture, renderAll;
 	for(int i = 0; i < argc; i++)
@@ -142,14 +145,17 @@ int main(int argc, char **argv)
 				"  --picture <file>        Save a picture of the main window and exit\n"
 				"  --render-all <folder>   Save pictures of all dialog layouts and exit\n"
 				"  --selftest <module>     Operate the time-stretch calculator and check its results\n"
-				"  --patterntest <module>  Operate the pattern editor and check what it shows\n", argv[0]);
+				"  --patterntest <module>  Operate the pattern editor and check what it shows\n"
+				"  --playtest <module>     Play the module for a few seconds (audible)\n", argv[0]);
 			return 0;
 		} else if(arg == "--dark")
-			dark = true;
+			g_dark = true;
 		else if(arg == "--selftest")
 			test = DialogTest;
 		else if(arg == "--patterntest")
 			test = PatternTest;
+		else if(arg == "--playtest")
+			test = PlayTest;
 		else if(arg == "--picture" && i + 1 < argc)
 			picture = QFile::decodeName(absolute(argv[++i]));
 		else if(arg == "--render-all" && i + 1 < argc)
@@ -166,7 +172,7 @@ int main(int argc, char **argv)
 	QApplication app{count, pointers.data()};
 	QApplication::setQuitOnLastWindowClosed(false);
 	::setlocale(LC_NUMERIC, "C");
-	ApplyWindowsLook(dark);
+	ApplyWindowsLook(g_dark);
 	InstallKeyboard();
 	return renderAll.isEmpty() ? RunTracker(test, picture) : RenderAll(renderAll);
 }

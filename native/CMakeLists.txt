@@ -12,6 +12,7 @@ find_package(Qt6 REQUIRED COMPONENTS Widgets Test)
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(CODECS REQUIRED IMPORTED_TARGET zlib libmpg123 ogg vorbis vorbisfile)
+pkg_check_modules(PULSE REQUIRED IMPORTED_TARGET libpulse libpulse-simple)
 
 get_filename_component(ROOT ${CMAKE_CURRENT_SOURCE_DIR} DIRECTORY)
 set(RESOURCES ${CMAKE_CURRENT_BINARY_DIR}/resources.cpp)
@@ -25,6 +26,7 @@ add_custom_command(OUTPUT ${RESOURCES}
 set(ADAPTED ${CMAKE_CURRENT_BINARY_DIR}/adapted)
 set(ADAPT ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/adapt.py ${ROOT} ${ADAPTED})
 execute_process(COMMAND ${ADAPT} COMMAND_ERROR_IS_FATAL ANY)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS tools/adapt.py)
 file(GLOB_RECURSE ADAPTED_SOURCES ${ADAPTED}/*.cpp)
 add_custom_target(adapt COMMAND ${ADAPT} VERBATIM)
 
@@ -44,20 +46,29 @@ set(NATIVE mfc/gdiqt.cpp mfc/mfcqt.cpp mfc/NativeDialog.cpp mfc/trackercompat.cp
 
 add_library(engine STATIC ${ENGINE})
 add_library(tracker OBJECT ${TRACKER} ${ADAPTED_SOURCES})
-add_executable(openmpt-native $<TARGET_OBJECTS:tracker> ${RESOURCES} ${NATIVE} app/main.cpp app/AppNative.cpp app/NotPorted.cpp app/PatternTest.cpp)
+add_executable(openmpt-native $<TARGET_OBJECTS:tracker> ${RESOURCES} ${NATIVE} app/main.cpp app/AppNative.cpp app/NotPorted.cpp app/PatternControls.cpp app/PatternTest.cpp)
 target_link_libraries(openmpt-native PRIVATE engine Qt6::Widgets Qt6::Test)
 
 foreach(target engine tracker openmpt-native)
 	add_dependencies(${target} adapt)
-	target_compile_definitions(${target} PRIVATE MODPLUG_TRACKER MPT_WITH_MFC MPT_WITH_ZLIB MPT_WITH_MPG123 MPT_WITH_OGG MPT_WITH_VORBIS MPT_WITH_VORBISFILE)
+	target_compile_definitions(${target} PRIVATE MODPLUG_TRACKER MPT_WITH_MFC MPT_WITH_ZLIB MPT_WITH_MPG123 MPT_WITH_OGG MPT_WITH_VORBIS MPT_WITH_VORBISFILE
+		MPT_WITH_PULSEAUDIO MPT_WITH_PULSEAUDIOSIMPLE)
 	target_include_directories(${target} PRIVATE ${ADAPTED} mfc ${ROOT} ${ROOT}/src ${ROOT}/common ${ROOT}/soundlib ${ROOT}/mptrack ${ROOT}/include ${ROOT}/include/SignalsmithStretch)
 	target_compile_options(${target} PRIVATE -Wno-changes-meaning -fno-strict-aliasing)
-	target_link_libraries(${target} PRIVATE PkgConfig::CODECS)
+	target_link_libraries(${target} PRIVATE PkgConfig::CODECS PkgConfig::PULSE)
 endforeach()
 target_precompile_headers(engine PRIVATE mfc/stdafx.h)
 target_precompile_headers(tracker PRIVATE mfc/stdafx.h)
 
+target_compile_definitions(openmpt-native PRIVATE MPTRACK_RES="${ROOT}/mptrack/res")
+
 enable_testing()
+set(SONG ${CMAKE_CURRENT_BINARY_DIR}/song.mod)
+add_test(NAME song COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/test/make_song.py ${SONG} ${SONG}.txt)
 add_test(NAME dialog COMMAND openmpt-native --selftest ${ROOT}/test/test.xm)
-add_test(NAME patterns COMMAND openmpt-native --patterntest ${ROOT}/test/test.xm)
-set_tests_properties(dialog patterns PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
+add_test(NAME patterns COMMAND openmpt-native --patterntest ${SONG})
+set_tests_properties(dialog patterns PROPERTIES FIXTURES_REQUIRED song
+	ENVIRONMENT "QT_QPA_PLATFORM=offscreen;XDG_CONFIG_HOME=${CMAKE_CURRENT_BINARY_DIR}/testconfig;XDG_DATA_HOME=${CMAKE_CURRENT_BINARY_DIR}/testconfig")
+set_tests_properties(song PROPERTIES FIXTURES_SETUP song)
+set_tests_properties(dialog PROPERTIES RESOURCE_LOCK config)
+set_tests_properties(patterns PROPERTIES RESOURCE_LOCK config)

@@ -1328,8 +1328,8 @@ public:
 	virtual void SetDefaultTitle(CDocument *) {}
 	enum Confidence { noAttempt, maybeAttemptForeign, maybeAttemptNative, yesAttemptForeign, yesAttemptNative, yesAlreadyOpen };
 	virtual Confidence MatchDocType(LPCTSTR, CDocument *&) { return yesAttemptNative; }
-	virtual POSITION GetFirstDocPosition() const { return nullptr; }
-	virtual CDocument *GetNextDoc(POSITION &) const { return nullptr; }
+	virtual POSITION GetFirstDocPosition() const;
+	virtual CDocument *GetNextDoc(POSITION &pos) const;
 	const std::vector<CDocument *> &Documents() const { return m_docs; }
 	CMenu m_menuShared;
 	HMENU m_hMenuShared = nullptr;
@@ -1346,6 +1346,7 @@ class CMultiDocTemplate : public CDocTemplate
 public:
 	using CDocTemplate::CDocTemplate;
 	CDocument *OpenDocumentFile(LPCTSTR path, BOOL addToMRU = TRUE, BOOL makeVisible = TRUE) override;
+	void SetDefaultTitle(CDocument *doc) override;
 };
 class CDocManager : public CObject
 {

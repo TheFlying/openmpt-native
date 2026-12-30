@@ -2126,6 +2126,20 @@ CFrameWnd *CDocTemplate::CreateNewFrame(CDocument *doc, CFrameWnd *other)
 }
 void CDocTemplate::InitialUpdateFrame(CFrameWnd *frame, CDocument *doc, BOOL makeVisible) { frame->InitialUpdateFrame(doc, makeVisible); }
 
+POSITION CDocTemplate::GetFirstDocPosition() const { return m_docs.empty() ? nullptr : reinterpret_cast<POSITION>(uintptr_t(1)); }
+CDocument *CDocTemplate::GetNextDoc(POSITION &pos) const
+{
+	const auto index = reinterpret_cast<uintptr_t>(pos);
+	pos = index < m_docs.size() ? reinterpret_cast<POSITION>(index + 1) : nullptr;
+	return m_docs[index - 1];
+}
+
+void CMultiDocTemplate::SetDefaultTitle(CDocument *doc)
+{
+	const QString name = LoadStringResource(m_nIDResource).section('\n', 1, 1);
+	doc->SetTitle(ToCStr((name.isEmpty() ? QStringLiteral("Untitled") : name) + QString::number(m_nUntitledCount + 1)));
+}
+
 CDocument *CMultiDocTemplate::OpenDocumentFile(LPCTSTR path, BOOL addToMRU, BOOL makeVisible)
 {
 	CDocument *doc = CreateNewDocument();
