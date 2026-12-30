@@ -1,4 +1,4 @@
-// Dialog layouts compiled from mptrack.rc by native/tools/rc2cpp.py.
+// Resources compiled from mptrack.rc by native/tools/rc2cpp.py.
 #pragma once
 
 #include <cstdint>
@@ -30,3 +30,15 @@ extern const int g_numDialogTemplates;
 
 const DialogTemplate *FindDialogTemplate(int id);
 const DialogTemplate *FindDialogTemplate(const char *name);
+
+struct MenuItemResource { int depth; const char *text; int id; unsigned flags; };
+struct MenuResource { int id; const MenuItemResource *items; int numItems; };
+struct StringResource { int id; const char *text; };
+struct FileResource { int id; const char *type; const unsigned char *data, *end; };
+
+extern const MenuResource g_menuResources[];
+extern const int g_numMenuResources;
+extern const StringResource g_stringResources[];
+extern const int g_numStringResources;
+extern const FileResource g_fileResources[];
+extern const int g_numFileResources;

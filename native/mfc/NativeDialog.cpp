@@ -51,7 +51,7 @@ const DialogTemplate *FindDialogTemplate(const char *name)
 static int UnitsX(int x) { return qRound(x * 6 / 4.0); }
 static int UnitsY(int y) { return qRound(y * 13 / 8.0); }
 
-static QFont DialogFont()
+QFont DialogFont()
 {
 	// MS Shell Dlg cannot be shipped, so use what comes closest to its metrics.
 	QFont font;
@@ -125,7 +125,7 @@ static QWidget *CreateStatic(const DialogControl &c, const QString &text, QWidge
 	return label;
 }
 
-static QWidget *CreateControl(const DialogControl &c, QWidget *parent)
+static QWidget *CreateWidget(const DialogControl &c, QWidget *parent)
 {
 	const QString text = QString::fromUtf8(c.text);
 	if(Is(c, "Button"))
@@ -170,19 +170,7 @@ static QWidget *CreateControl(const DialogControl &c, QWidget *parent)
 	}
 	if(Is(c, "msctls_updown32"))
 	{
-		auto updown = new QWidget{parent};
-		auto layout = new QVBoxLayout{updown};
-		layout->setContentsMargins({});
-		layout->setSpacing(0);
-		for(const auto arrow : {Qt::UpArrow, Qt::DownArrow})
-		{
-			auto button = new QToolButton{updown};
-			button->setArrowType(arrow);
-			button->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
-			button->setFocusPolicy(Qt::NoFocus);
-			layout->addWidget(button);
-		}
-		return updown;
+		return new SpinWidget{parent};
 	}
 	if(Is(c, "SysListView32") || Is(c, "SysTreeView32"))
 	{
@@ -209,6 +197,70 @@ static QWidget *CreateControl(const DialogControl &c, QWidget *parent)
 	qFatal("Unsupported control class %s", c.windowClass);
 }
 
+SpinWidget::SpinWidget(QWidget *parent)
+	: QWidget{parent}
+{
+	auto layout = new QVBoxLayout{this};
+	layout->setContentsMargins({});
+	layout->setSpacing(0);
+	for(const auto arrow : {Qt::UpArrow, Qt::DownArrow})
+	{
+		auto button = new QToolButton{this};
+		button->setArrowType(arrow);
+		button->setAutoRepeat(true);
+		button->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
+		button->setFocusPolicy(Qt::NoFocus);
+		layout->addWidget(button);
+		connect(button, &QToolButton::clicked, this, [this, arrow] {
+			ControlHost *host = ControlHost::Of(this), *dialog = host ? ControlHost::Of(GetParent(host->Handle())) : nullptr;
+			if(!dialog)
+				return;
+			if(ControlHost *buddy = ControlHost::Of(m_buddy))
+				m_pos = buddy->Text().toInt();
+			const int step = ((arrow == Qt::UpArrow) == (m_min <= m_max)) ? 1 : -1;
+			SetPos(m_pos + step);
+			dialog->DispatchEvent(WM_VSCROLL, static_cast<WPARAM>(MAKELONG(SB_THUMBPOSITION, m_pos)), reinterpret_cast<LPARAM>(host->Handle()));
+		});
+	}
+}
+
+void SpinWidget::SetPos(int pos)
+{
+	m_pos = std::clamp(pos, std::min(m_min, m_max), std::max(m_min, m_max));
+	ControlHost *host = ControlHost::Of(this);
+	if(ControlHost *buddy = ControlHost::Of(m_buddy); buddy && host && (host->m_style & UDS_SETBUDDYINT))
+		buddy->SetText(QString::number(m_pos));
+}
+
+ControlHost *CreateNativeControl(const DialogControl &c, QWidget *parent)
+{
+	QWidget *widget = CreateWidget(c, parent);
+	widget->setFont(parent->font());
+	widget->setVisible(c.style & 0x10000000);
+	widget->setEnabled(!(c.style & 0x08000000));
+	auto host = new ControlHost{widget, c.id, c.style, QString::fromLatin1(c.windowClass).toStdWString()};
+	if(auto button = qobject_cast<QAbstractButton *>(widget))
+		QObject::connect(button, &QAbstractButton::clicked, host, [host] { host->NotifyParent(BN_CLICKED); });
+	if(auto combo = qobject_cast<QComboBox *>(widget))
+	{
+		QObject::connect(combo, &QComboBox::activated, host, [host] { host->NotifyParent(CBN_SELENDOK); host->NotifyParent(CBN_SELCHANGE); });
+		QObject::connect(combo, &QComboBox::editTextChanged, host, [host] { host->NotifyParent(CBN_EDITCHANGE); });
+	}
+	if(auto list = qobject_cast<QListWidget *>(widget))
+	{
+		QObject::connect(list, &QListWidget::currentRowChanged, host, [host] { host->NotifyParent(LBN_SELCHANGE); });
+		QObject::connect(list, &QListWidget::itemDoubleClicked, host, [host] { host->NotifyParent(LBN_DBLCLK); });
+	}
+	if(auto slider = qobject_cast<QSlider *>(widget))
+	{
+		QObject::connect(slider, &QSlider::valueChanged, host, [host, slider](int value) {
+			if(ControlHost *dialog = ControlHost::Of(GetParent(host->Handle())))
+				dialog->DispatchEvent(slider->orientation() == Qt::Vertical ? WM_VSCROLL : WM_HSCROLL, static_cast<WPARAM>(MAKELONG(SB_THUMBTRACK, value)), reinterpret_cast<LPARAM>(host->Handle()));
+		});
+	}
+	return host;
+}
+
 NativeDialog::NativeDialog(const DialogTemplate &tmpl, QWidget *parent)
 	: QDialog{parent}
 {
@@ -225,11 +277,13 @@ NativeDialog::NativeDialog(const DialogTemplate &tmpl, QWidget *parent)
 	for(int i = 0; i < tmpl.numControls; i++)
 	{
 		const DialogControl &c = tmpl.controls[i];
-		QWidget *widget = CreateControl(c, this);
-		widget->setFont(font());
+		ControlHost *host = CreateNativeControl(c, this);
+		QWidget *widget = host->m_widget;
 		QRect rect{UnitsX(c.x), UnitsY(c.y), UnitsX(c.w), UnitsY(c.h)};
 		if(Is(c, "ComboBox") || Is(c, "ComboBoxEx32"))
 			rect.setHeight(21);  // The template contains the height of the opened list
+		if(auto spin = dynamic_cast<SpinWidget *>(widget); spin && (c.style & UDS_AUTOBUDDY))
+			spin->m_buddy = previous;
 		if(Is(c, "msctls_updown32") && (c.style & 0x14) == 0x14 && previous)
 		{
 			// UDS_AUTOBUDDY | UDS_ALIGNRIGHT: Sits inside the right edge of the preceding control
@@ -239,13 +293,6 @@ NativeDialog::NativeDialog(const DialogTemplate &tmpl, QWidget *parent)
 			previous->setGeometry(buddyRect);
 		}
 		widget->setGeometry(rect);
-		widget->setVisible(c.style & 0x10000000);
-		widget->setEnabled(!(c.style & 0x08000000));
-
-		auto host = new ControlHost{widget, c.id, c.style};
-		if(auto button = qobject_cast<QAbstractButton *>(widget))
-			connect(button, &QAbstractButton::clicked, host, [host] { host->NotifyParent(BN_CLICKED); });
-
 		if(qobject_cast<QGroupBox *>(widget))
 		{
 			widget->setAttribute(Qt::WA_TransparentForMouseEvents);
@@ -276,8 +323,8 @@ NativeDialog::NativeDialog(const DialogTemplate &tmpl, QWidget *parent)
 void NativeDialog::reject()
 {
 	// Escape and the close button send IDCANCEL on Windows
-	if(m_wnd)
-		m_wnd->WindowProc(WM_COMMAND, IDCANCEL, 0);
+	if(ControlHost *host = ControlHost::Of(this); host && host->m_wnd)
+		host->DispatchEvent(WM_COMMAND, IDCANCEL);
 	else
 		QDialog::reject();
 }

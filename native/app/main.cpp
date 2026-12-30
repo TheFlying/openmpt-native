@@ -1,20 +1,23 @@
-// First native Linux piece of the OpenMPT tracker: runs the original
-// time-stretch calculator dialog on a sample of a real module.
+// Starts the native Linux version of the OpenMPT tracker, or one of its checks.
 
 #include "stdafx.h"
+#include "Moddoc.h"
+#include "ModDocTemplate.h"
+#include "Mptrack.h"
 #include "PSRatioCalc.h"
+#include "resource.h"
 #include "../soundlib/Sndfile.h"
-#include "../common/FileReader.h"
 
 #include "mfcqt.h"
 
 #include <QApplication>
-#include <QCommandLineParser>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QLineEdit>
 #include <QPushButton>
 #include <QTest>
+#include <QTimer>
 
 #include <cstdio>
 
@@ -39,7 +42,7 @@ static bool Near(int id, double expected)
 }
 
 // Operates the dialog with real key events and compares with independently calculated values.
-static int SelfTest(const CSoundFile &sndFile, SAMPLEINDEX smp, CPSRatioCalc &dlg)
+static int SelfTest(CSoundFile &sndFile, SAMPLEINDEX smp, CPSRatioCalc &dlg)
 {
 	constexpr int SampleLengthNew = 2211, RowsNew = 2213, RowsOriginal = 2214, Ratio = 2215, DurationNew = 2216, Tempo = 2217, SampleLengthOriginal = 2212, DurationOriginal = 2219;
 	const ModSample &sample = sndFile.GetSample(smp);
@@ -63,61 +66,107 @@ static int SelfTest(const CSoundFile &sndFile, SAMPLEINDEX smp, CPSRatioCalc &dl
 	return ok ? 0 : 1;
 }
 
-static int Run(int argc, char **argv)
+int PatternTest(CModDoc &modDoc);
+
+static CModDoc *FirstDocument()
 {
-	QApplication app{argc, argv};
-	QCommandLineParser args;
-	args.addHelpOption();
-	args.addPositionalArgument("module", "Module to take the sample from");
-	args.addOption({"dark", "Use dark mode"});
-	args.addOption({"sample", "Sample number", "number", "1"});
-	args.addOption({"screenshot", "Save a picture of the dialog and exit", "file"});
-	args.addOption({"render-all", "Save pictures of all OpenMPT dialog layouts and exit", "directory"});
-	args.addOption({"selftest", "Operate the dialog automatically and check the results"});
-	args.process(app);
-	ApplyWindowsLook(args.isSet("dark"));
+	POSITION pos = theApp.GetModDocTemplate()->GetFirstDocPosition();
+	return pos ? static_cast<CModDoc *>(theApp.GetModDocTemplate()->GetNextDoc(pos)) : nullptr;
+}
 
-	if(args.isSet("render-all"))
+static int DialogTest(CModDoc &modDoc)
+{
+	CPSRatioCalc dlg{modDoc.GetSoundFile(), 1, 100.0};
+	dlg.Create(IDD_PITCHSHIFT, nullptr);
+	ToWidget(dlg.m_hWnd)->show();
+	return SelfTest(modDoc.GetSoundFile(), 1, dlg);
+}
+
+static int RenderAll(const QString &directory)
+{
+	QDir().mkpath(directory);
+	for(int i = 0; i < g_numDialogTemplates; i++)
 	{
-		QDir().mkpath(args.value("render-all"));
-		for(int i = 0; i < g_numDialogTemplates; i++)
-		{
-			NativeDialog dialog{g_dialogTemplates[i], nullptr};
-			if(!dialog.grab().save(args.value("render-all") + "/" + dialog.objectName() + ".png"))
-				qFatal("Cannot save picture");
-		}
-		std::printf("%d dialogs\n", g_numDialogTemplates);
-		return 0;
+		NativeDialog dialog{g_dialogTemplates[i], nullptr};
+		if(!dialog.grab().save(directory + "/" + dialog.objectName() + ".png"))
+			qFatal("Cannot save picture");
 	}
-
-	if(args.positionalArguments().isEmpty())
-		args.showHelp(1);
-	QFile file{args.positionalArguments().front()};
-	if(!file.open(QIODevice::ReadOnly))
-		qFatal("Cannot open %s", qPrintable(file.fileName()));
-	const QByteArray data = file.readAll();
-	auto sndFile = std::make_unique<CSoundFile>();
-	if(!sndFile->Create(FileReader(mpt::byte_cast<mpt::const_byte_span>(mpt::span<const char>(data.data(), data.size())))))
-		qFatal("Not a module: %s", qPrintable(file.fileName()));
-	const int sample = args.value("sample").toInt();
-	if(sample < 1 || sample > sndFile->GetNumSamples() || !sndFile->GetSample(static_cast<SAMPLEINDEX>(sample)).nLength)
-		qFatal("Sample %d is empty or does not exist", sample);
-
-	CPSRatioCalc dlg{*sndFile, static_cast<SAMPLEINDEX>(sample), 100.0};
-	if(args.isSet("selftest") || args.isSet("screenshot"))
-	{
-		dlg.Create();
-		QWidget *window = Edit(2215)->window();
-		window->show();
-		if(args.isSet("screenshot"))
-			return window->grab().save(args.value("screenshot")) ? 0 : 1;
-		return SelfTest(*sndFile, static_cast<SAMPLEINDEX>(sample), dlg);
-	}
-	if(dlg.DoModal() == IDOK)
-		std::printf("Stretch ratio: %.6g%%\n", dlg.m_ratio);
+	std::printf("%d dialogs\n", g_numDialogTemplates);
 	return 0;
+}
+
+static int RunTracker(int (*test)(CModDoc &), const QString &picture)
+{
+	CWinApp &tracker = *AfxGetApp();
+	if(!tracker.InitInstance())
+		return tracker.ExitInstance();
+	int result = 0;
+	if(test || !picture.isEmpty())
+	{
+		QTimer::singleShot(500, [&] {
+			result = 1;
+			CModDoc *modDoc = FirstDocument();
+			if(test && !modDoc)
+				std::printf("FAILED: No module is open\n");
+			else if(test)
+				result = test(*modDoc);
+			else
+				result = ToWidget(tracker.m_pMainWnd->m_hWnd)->grab().save(picture) ? 0 : 1;
+			if(modDoc)
+				modDoc->SetModifiedFlag(FALSE);
+			tracker.m_pMainWnd->PostMessage(WM_CLOSE);
+		});
+	}
+	const int exitCode = tracker.Run();
+	return result ? result : exitCode;
 }
 
 OPENMPT_NAMESPACE_END
 
-int main(int argc, char **argv) { return OPENMPT_NAMESPACE::Run(argc, argv); }
+int main(int argc, char **argv)
+{
+	// The names of modules must be absolute because OpenMPT changes the current directory
+	const auto absolute = [](const char *path) { return QFile::encodeName(QFileInfo{QFile::decodeName(path)}.absoluteFilePath()); };
+	std::vector<QByteArray> values;
+	bool dark = false;
+	int (*test)(CModDoc &) = nullptr;
+	QString picture, renderAll;
+	for(int i = 0; i < argc; i++)
+	{
+		const QByteArray arg = argv[i];
+		if(arg == "--help")
+		{
+			std::printf("Usage: %s [options] [modules]\n"
+				"  --dark                  Use dark mode\n"
+				"Checks:\n"
+				"  --picture <file>        Save a picture of the main window and exit\n"
+				"  --render-all <folder>   Save pictures of all dialog layouts and exit\n"
+				"  --selftest <module>     Operate the time-stretch calculator and check its results\n"
+				"  --patterntest <module>  Operate the pattern editor and check what it shows\n", argv[0]);
+			return 0;
+		} else if(arg == "--dark")
+			dark = true;
+		else if(arg == "--selftest")
+			test = DialogTest;
+		else if(arg == "--patterntest")
+			test = PatternTest;
+		else if(arg == "--picture" && i + 1 < argc)
+			picture = QFile::decodeName(absolute(argv[++i]));
+		else if(arg == "--render-all" && i + 1 < argc)
+			renderAll = QFile::decodeName(absolute(argv[++i]));
+		else
+			values.push_back(!i || arg.startsWith('-') ? arg : absolute(argv[i]));
+	}
+	std::vector<char *> pointers;
+	for(QByteArray &value : values)
+		pointers.push_back(value.data());
+	int count = static_cast<int>(pointers.size());
+	pointers.push_back(nullptr);
+
+	QApplication app{count, pointers.data()};
+	QApplication::setQuitOnLastWindowClosed(false);
+	::setlocale(LC_NUMERIC, "C");
+	ApplyWindowsLook(dark);
+	InstallKeyboard();
+	return renderAll.isEmpty() ? RunTracker(test, picture) : RenderAll(renderAll);
+}

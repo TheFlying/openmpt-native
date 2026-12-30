@@ -1,215 +1,481 @@
-// Win32 / MFC layer on top of Qt.
+// Windows, controls, frames, documents and views of MFC on top of Qt.
 
 #include "mfcqt.h"
 
 #include <QApplication>
 #include <QClipboard>
+#include <QComboBox>
 #include <QContextMenuEvent>
-#include <QFontDatabase>
-#include <QFontInfo>
-#include <QKeyEvent>
+#include <QHash>
+#include <QLabel>
+#include <QLayout>
 #include <QLineEdit>
-#include <QLocale>
+#include <QListWidget>
+#include <QMainWindow>
+#include <QMdiArea>
+#include <QMdiSubWindow>
 #include <QMenu>
-#include <QMouseEvent>
+#include <QMenuBar>
+#include <QMimeData>
+#include <QPainter>
+#include <QPlainTextEdit>
+#include <QPointer>
+#include <QProgressBar>
+#include <QPushButton>
+#include <QScrollBar>
+#include <QSlider>
+#include <QStatusBar>
+#include <QToolTip>
+#include <QVBoxLayout>
 
 #include <algorithm>
+#include <cstdarg>
 #include <cstdio>
-#include <cstring>
-#include <locale.h>
+#include <cwctype>
+
+static QString FromWide(const TCHAR *s) { return s ? QString::fromWCharArray(s) : QString{}; }
+static CString ToCStr(const QString &s) { return s.toStdWString().c_str(); }
 
 ////////////////////////////////////////////////////////////////////////////////
-// Win32
+// Errors
 
-static int CopyOut(const std::wstring &str, TCHAR *buffer, int size)
+void FromQt(const std::function<void()> &code)
 {
-	if(size <= 0)
-		return 0;
-	const size_t length = std::min(str.size(), static_cast<size_t>(size - 1));
-	std::copy_n(str.data(), length, buffer);
-	buffer[length] = 0;
-	return static_cast<int>(length);
-}
-
-int GetLocaleInfo(LCID, UINT type, TCHAR *buffer, int size)
-{
-	const QLocale locale = QLocale::system();
-	const QString value = (type == LOCALE_SDECIMAL) ? locale.decimalPoint() : (type == LOCALE_SNEGATIVESIGN) ? locale.negativeSign() : QString{};
-	return CopyOut(value.toStdWString(), buffer, size) + 1;
-}
-
-static std::wstring s_clipboardText;
-BOOL IsClipboardFormatAvailable(UINT format) { return format == CF_UNICODETEXT && !QApplication::clipboard()->text().isEmpty(); }
-BOOL OpenClipboard(HWND) { return TRUE; }
-BOOL CloseClipboard() { return TRUE; }
-HANDLE GetClipboardData(UINT)
-{
-	s_clipboardText = QApplication::clipboard()->text().toStdWString();
-	return s_clipboardText.data();
-}
-void *GlobalLock(HGLOBAL mem) { return mem; }
-BOOL GlobalUnlock(HGLOBAL) { return TRUE; }
-
-////////////////////////////////////////////////////////////////////////////////
-// Microsoft C runtime
-
-double _tcstod(const TCHAR *str, TCHAR **end)
-{
-	static const locale_t cLocale = ::newlocale(LC_ALL_MASK, "C", nullptr);
-	return ::wcstod_l(str, end, cLocale);
-}
-
-// Splits printf output into the digit string / decimal point position format of _ecvt and _fcvt
-static int ConvertDigits(const std::string &printed, char *buffer, size_t size, int *dec, int *sign)
-{
-	std::string digits;
-	int point = -1, exponent = 0;
-	for(size_t i = 0; i < printed.size(); i++)
+	try
 	{
-		const char c = printed[i];
-		if(c == 'e')
+		code();
+	} catch(const NotPorted &e)
+	{
+		std::fprintf(stderr, "Not ported yet: %s\n", e.what.c_str());
+		const QString text = QStringLiteral("This part of OpenMPT does not work on Linux yet.\n\n") + QString::fromStdString(e.what);
+		QTimer::singleShot(0, qApp, [text] { ::MessageBox(nullptr, text.toStdWString().c_str(), L"OpenMPT", MB_OK | MB_ICONINFORMATION); });
+	} catch(CException *e)
+	{
+		e->Delete();
+		std::fprintf(stderr, "Unhandled exception\n");
+	}
+}
+
+void AfxNotImplemented(const char *what) { throw NotPorted{what}; }
+void AfxAssertFailed(const char *expr, const char *file, int line) { std::fprintf(stderr, "%s:%d: Assertion failed: %s\n", file, line, expr); }
+void AfxThrowMemoryException() { throw new CMemoryException; }
+
+////////////////////////////////////////////////////////////////////////////////
+// Strings
+
+// Microsoft's printf expects strings in the character type of the format by default
+template <typename char_t>
+static std::basic_string<char_t> TranslateFormat(const char_t *f)
+{
+	constexpr bool wide = sizeof(char_t) > 1;
+	std::basic_string<char_t> out;
+	while(*f)
+	{
+		out += *f;
+		if(*f++ != '%')
+			continue;
+		if(*f == '%')
 		{
-			exponent = std::atoi(printed.c_str() + i + 1);
-			break;
-		} else if(c >= '0' && c <= '9')
-			digits += c;
-		else if(c != '-' && point < 0)
-			point = static_cast<int>(digits.size());
+			out += *f++;
+			continue;
+		}
+		while(*f && (*f == '-' || *f == '+' || *f == ' ' || *f == '#' || *f == '.' || *f == '*' || (*f >= '0' && *f <= '9')))
+			out += *f++;
+		bool isLong = false, isShort = false;
+		if(f[0] == 'I' && f[1] == '6' && f[2] == '4')
+		{
+			out += 'l';
+			out += 'l';
+			f += 3;
+		} else if((*f == 'l' || *f == 'h') && (f[1] == 's' || f[1] == 'c'))
+			(*f++ == 'l' ? isLong : isShort) = true;
+		else if(*f == 'l' && f[1] != 'l')
+			f++;  // long has 32 bits
+		if(*f == 's' || *f == 'c' || *f == 'S' || *f == 'C')
+		{
+			const bool opposite = (*f == 'S' || *f == 'C');
+			if(isLong || (!isShort && wide != opposite))
+				out += 'l';
+			out += (*f == 's' || *f == 'S') ? 's' : 'c';
+			f++;
+		}
 	}
-	if(point < 0)
-		point = static_cast<int>(digits.size());
-	const size_t firstDigit = digits.find_first_not_of('0');
-	*sign = printed[0] == '-';
-	if(firstDigit == std::string::npos)
-	{
-		*dec = 0;
-	} else
-	{
-		digits.erase(0, firstDigit);
-		*dec = point + exponent - static_cast<int>(firstDigit);
-	}
-	if(digits.size() >= size)
-	{
-		buffer[0] = 0;
-		return ERANGE;
-	}
-	std::memcpy(buffer, digits.c_str(), digits.size() + 1);
-	return 0;
+	return out;
 }
 
-static std::string Print(const char *format, int precision, double value)
+static std::wstring Print(const wchar_t *format, va_list args)
 {
-	std::string str(std::snprintf(nullptr, 0, format, precision, value), '\0');
-	std::snprintf(str.data(), str.size() + 1, format, precision, value);
-	return str;
+	const std::wstring f = TranslateFormat(format);
+	for(size_t size = 256; size <= (size_t(1) << 24); size *= 4)
+	{
+		std::wstring buffer(size, 0);
+		va_list copy;
+		va_copy(copy, args);
+		const int length = ::vswprintf(buffer.data(), size, f.c_str(), copy);
+		va_end(copy);
+		if(length >= 0)
+			return buffer.substr(0, static_cast<size_t>(length));
+	}
+	return {};
 }
-
-int _ecvt_s(char *buffer, size_t size, double value, int count, int *dec, int *sign)
+static std::string Print(const char *format, va_list args)
 {
-	return ConvertDigits(Print("%.*e", std::max(count, 1) - 1, value), buffer, size, dec, sign);
+	const std::string f = TranslateFormat(format);
+	va_list copy;
+	va_copy(copy, args);
+	const int length = std::vsnprintf(nullptr, 0, f.c_str(), copy);
+	va_end(copy);
+	std::string buffer(static_cast<size_t>(std::max(length, 0)), 0);
+	std::vsnprintf(buffer.data(), buffer.size() + 1, f.c_str(), args);
+	return buffer;
 }
-
-int _fcvt_s(char *buffer, size_t size, double value, int count, int *dec, int *sign)
+template <typename char_t>
+void CStringT<char_t>::Format(const char_t *format, ...)
 {
-	return ConvertDigits(Print("%.*f", count, value), buffer, size, dec, sign);
+	va_list args;
+	va_start(args, format);
+	m_str = Print(format, args);
+	va_end(args);
+}
+template <typename char_t>
+void CStringT<char_t>::AppendFormat(const char_t *format, ...)
+{
+	va_list args;
+	va_start(args, format);
+	m_str += Print(format, args);
+	va_end(args);
+}
+template <typename char_t>
+CStringT<char_t> &CStringT<char_t>::MakeLower()
+{
+	for(char_t &c : m_str)
+		c = static_cast<char_t>(sizeof(char_t) > 1 ? std::towlower(static_cast<wint_t>(c)) : (c >= 'A' && c <= 'Z') ? c + 32 : c);
+	return *this;
+}
+template <typename char_t>
+CStringT<char_t> &CStringT<char_t>::MakeUpper()
+{
+	for(char_t &c : m_str)
+		c = static_cast<char_t>(sizeof(char_t) > 1 ? std::towupper(static_cast<wint_t>(c)) : (c >= 'a' && c <= 'z') ? c - 32 : c);
+	return *this;
+}
+template <typename char_t>
+BOOL CStringT<char_t>::LoadString(UINT id)
+{
+	const QString text = LoadStringResource(id);
+	if constexpr(sizeof(char_t) > 1)
+		m_str = text.toStdWString();
+	else
+		m_str = text.toStdString();
+	return !text.isEmpty();
+}
+template class CStringT<wchar_t>;
+template class CStringT<char>;
+
+int wsprintf(TCHAR *buffer, const TCHAR *format, ...)
+{
+	va_list args;
+	va_start(args, format);
+	const std::wstring text = Print(format, args);
+	va_end(args);
+	return CopyOut(text, buffer, 1024);
 }
 
 ////////////////////////////////////////////////////////////////////////////////
 // ControlHost
 
-static constexpr char HostProperty[] = "openmptControlHost";
+static QHash<const QWidget *, ControlHost *> &Hosts()
+{
+	static QHash<const QWidget *, ControlHost *> hosts;
+	return hosts;
+}
 
-static QWidget *ToWidget(HWND hwnd) { return reinterpret_cast<QWidget *>(hwnd); }
-static HWND ToHandle(QWidget *widget) { return reinterpret_cast<HWND>(widget); }
-
-ControlHost::ControlHost(QWidget *widget, int id, DWORD style)
+ControlHost::ControlHost(QWidget *widget, int id, DWORD style, std::wstring className)
 	: QObject{widget}
 	, m_widget{widget}
 	, m_edit{qobject_cast<QLineEdit *>(widget)}
 	, m_id{id}
 	, m_style{style}
+	, m_className{std::move(className)}
 {
-	widget->setProperty(HostProperty, QVariant::fromValue<QObject *>(this));
+	Hosts()[widget] = this;
+	widget->installEventFilter(this);
 	if(m_edit)
-	{
-		widget->installEventFilter(this);
 		connect(m_edit, &QLineEdit::textChanged, this, [this] { NotifyParent(EN_UPDATE); NotifyParent(EN_CHANGE); });
+}
+
+ControlHost::~ControlHost()
+{
+	Hosts().remove(m_widget);
+	if(m_wnd)
+		m_wnd->m_hWnd = nullptr;
+}
+
+void ControlHost::Detach()
+{
+	Hosts().remove(m_widget);
+	for(const auto &timer : m_timers)
+		timer.second->stop();
+	if(CWnd *wnd = std::exchange(m_wnd, nullptr))
+	{
+		wnd->m_hWnd = nullptr;
+		wnd->PostNcDestroy();
 	}
 }
 
-ControlHost *ControlHost::Of(const QWidget *widget)
-{
-	return static_cast<ControlHost *>(widget->property(HostProperty).value<QObject *>());
-}
+ControlHost *ControlHost::Of(const QWidget *widget) { return widget ? Hosts().value(widget) : nullptr; }
 
-ControlHost *ControlHost::Find(const QWidget *dialog, int id)
+ControlHost *ControlHost::Nearest(QWidget *widget)
 {
-	for(QObject *child : dialog->children())
+	for(; widget; widget = widget->isWindow() ? nullptr : widget->parentWidget())
 	{
-		if(auto widget = qobject_cast<QWidget *>(child))
-		{
-			if(ControlHost *host = Of(widget); host && host->m_id == id)
-				return host;
-		}
+		if(ControlHost *host = Of(widget))
+			return host;
 	}
 	return nullptr;
+}
+
+static void CollectChildren(const QWidget *widget, std::vector<ControlHost *> &out)
+{
+	for(QObject *object : widget->children())
+	{
+		auto child = qobject_cast<QWidget *>(object);
+		if(!child || (child->isWindow() && !qobject_cast<QMdiSubWindow *>(child)))
+			continue;
+		if(ControlHost *host = ControlHost::Of(child))
+			out.push_back(host);
+		else
+			CollectChildren(child, out);
+	}
+}
+std::vector<ControlHost *> ControlHost::Children() const
+{
+	std::vector<ControlHost *> children;
+	CollectChildren(m_widget, children);
+	return children;
+}
+ControlHost *ControlHost::Find(const QWidget *parent, int id)
+{
+	std::vector<ControlHost *> children;
+	CollectChildren(parent, children);
+	const auto it = std::find_if(children.begin(), children.end(), [id](const ControlHost *h) { return h->m_id == id; });
+	return it != children.end() ? *it : nullptr;
+}
+
+CWnd *ControlHost::Wnd()
+{
+	if(m_wnd)
+		return m_wnd;
+	if(!m_temporary)
+		m_temporary = std::make_unique<CWnd>();
+	m_temporary->m_hWnd = Handle();
+	return m_temporary.get();
 }
 
 LRESULT ControlHost::Dispatch(UINT message, WPARAM wParam, LPARAM lParam)
 {
 	return m_wnd ? m_wnd->WindowProc(message, wParam, lParam) : DefaultProc(message, wParam, lParam);
 }
-
-LRESULT ControlHost::DefaultProc(UINT message, WPARAM wParam, LPARAM)
+void ControlHost::DispatchEvent(UINT message, WPARAM wParam, LPARAM lParam)
 {
-	if(!m_edit || m_edit->isReadOnly())
-		return 0;
-	QString text;
-	if(message == WM_CHAR)
-	{
-		const char32_t c = static_cast<char32_t>(wParam);
-		text = QString::fromUcs4(&c, 1);
-	} else if(message == WM_PASTE)
-		text = QApplication::clipboard()->text();
-	else
-		return 0;
+	FromQt([=, this] { Dispatch(message, wParam, lParam); });
+}
 
-	const bool digitsOnly = std::all_of(text.begin(), text.end(), [](QChar c) { return c >= u'0' && c <= u'9'; });
-	if(!(m_style & ES_NUMBER) || digitsOnly)
-		m_edit->insert(text);
-	return 0;
+bool ControlHost::PreTranslate(UINT message, WPARAM wParam, LPARAM lParam)
+{
+	bool result = false;
+	FromQt([&] {
+		MSG msg{};
+		msg.hwnd = Handle();
+		msg.message = message;
+		msg.wParam = wParam;
+		msg.lParam = lParam;
+		msg.time = GetTickCount();
+		GetCursorPos(&msg.pt);
+		CWinApp *app = AfxGetApp();
+		if(app && app->PreTranslateMessage(&msg))
+		{
+			result = true;
+			return;
+		}
+		CWnd *main = AfxGetMainWnd();
+		for(ControlHost *host = this; host; host = Of(host->m_widget->isWindow() ? nullptr : GetParent(host->Handle())))
+		{
+			const QPointer<ControlHost> alive{host};
+			if(host->m_wnd && host->m_wnd->PreTranslateMessage(&msg))
+			{
+				result = true;
+				return;
+			}
+			if(!alive)
+			{
+				result = true;
+				return;
+			}
+			if(host->m_wnd && host->m_wnd == main)
+				return;
+		}
+		if(main && main->PreTranslateMessage(&msg))
+			result = true;
+	});
+	return result;
 }
 
 void ControlHost::NotifyParent(UINT code)
 {
-	if(auto dialog = dynamic_cast<NativeDialog *>(m_widget->parentWidget()); dialog && dialog->m_wnd)
-		dialog->m_wnd->WindowProc(WM_COMMAND, static_cast<WPARAM>((code << 16) | (m_id & 0xFFFF)), reinterpret_cast<LPARAM>(m_widget));
+	if(ControlHost *parent = Of(GetParent(Handle())))
+		parent->DispatchEvent(WM_COMMAND, static_cast<WPARAM>((code << 16) | (static_cast<UINT>(m_id) & 0xFFFF)), reinterpret_cast<LPARAM>(Handle()));
 }
 
 QString ControlHost::Text() const
 {
-	return m_edit ? m_edit->text() : m_widget->property("text").toString();
+	if(m_edit)
+		return m_edit->text();
+	if(auto text = qobject_cast<QPlainTextEdit *>(m_widget))
+		return text->toPlainText().replace('\n', "\r\n");
+	if(auto combo = qobject_cast<QComboBox *>(m_widget))
+		return combo->currentText();
+	if(m_widget->isWindow() || !m_widget->metaObject()->indexOfProperty("text"))
+		return m_widget->windowTitle();
+	const QVariant text = m_widget->property("text");
+	return text.isValid() ? text.toString() : m_widget->windowTitle();
 }
 
 void ControlHost::SetText(const QString &text)
 {
-	if(!m_edit)
+	if(auto multiLine = qobject_cast<QPlainTextEdit *>(m_widget))
+		multiLine->setPlainText(QString{text}.remove('\r'));
+	else if(auto combo = qobject_cast<QComboBox *>(m_widget))
+		combo->setEditText(text);
+	else if(m_edit)
 	{
+		// Unlike Qt, Windows always notifies the dialog, even if the text stays the same, and shows the start of the text.
+		{
+			const QSignalBlocker blocker{m_edit};
+			m_edit->setText(text);
+			m_edit->setCursorPosition(0);
+		}
+		NotifyParent(EN_UPDATE);
+		NotifyParent(EN_CHANGE);
+	} else if(m_widget->metaObject()->indexOfProperty("text") >= 0)
 		m_widget->setProperty("text", text);
-		return;
-	}
-	// Unlike Qt, Windows always notifies the dialog, even if the text stays the same, and shows the start of the text.
+	else
+		m_widget->setWindowTitle(text);
+}
+
+LRESULT ControlHost::DefaultProc(UINT message, WPARAM wParam, LPARAM lParam)
+{
+	switch(message)
 	{
-		const QSignalBlocker blocker{m_edit};
-		m_edit->setText(text);
-		m_edit->setCursorPosition(0);
+	case WM_CLOSE:
+		::DestroyWindow(Handle());
+		return 0;
+	case WM_SETCURSOR:
+		if(dynamic_cast<MfcWidget *>(m_widget))
+			SetCursor(LoadCursor(nullptr, IDC_ARROW));
+		return 0;
+	case WM_ERASEBKGND:
+		if(dynamic_cast<MfcWidget *>(m_widget))
+		{
+			RECT rect;
+			GetClipBox(reinterpret_cast<HDC>(wParam), &rect);
+			FillRect(reinterpret_cast<HDC>(wParam), &rect, GetSysColorBrush(COLOR_BTNFACE));
+		}
+		return 1;
+	case WM_RBUTTONUP:
+	{
+		POINT pt{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
+		ClientToScreen(Handle(), &pt);
+		return Dispatch(WM_CONTEXTMENU, reinterpret_cast<WPARAM>(Handle()), MAKELPARAM(pt.x, pt.y));
 	}
-	NotifyParent(EN_UPDATE);
-	NotifyParent(EN_CHANGE);
+	case WM_CONTEXTMENU:
+	case WM_MOUSEWHEEL:
+	case WM_MOUSEHWHEEL:
+		if(ControlHost *parent = m_widget->isWindow() ? nullptr : Of(GetParent(Handle())))
+			return parent->Dispatch(message, wParam, lParam);
+		return 0;
+	case WM_SETTEXT:
+		SetText(FromWide(reinterpret_cast<LPCTSTR>(lParam)));
+		return TRUE;
+	case PBM_SETRANGE32:
+	case PBM_SETPOS:
+		if(auto bar = qobject_cast<QProgressBar *>(m_widget))
+		{
+			if(message == PBM_SETPOS)
+				bar->setValue(static_cast<int>(wParam));
+			else
+				bar->setRange(static_cast<int>(wParam), static_cast<int>(lParam));
+		}
+		return 0;
+	case WM_CHAR:
+	case WM_PASTE:
+	{
+		if(!m_edit || m_edit->isReadOnly())
+			return 0;
+		const char32_t c = static_cast<char32_t>(wParam);
+		const QString text = message == WM_CHAR ? QString::fromUcs4(&c, 1) : QApplication::clipboard()->text();
+		if(!(m_style & ES_NUMBER) || std::all_of(text.begin(), text.end(), [](QChar ch) { return ch >= u'0' && ch <= u'9'; }))
+			m_edit->insert(text);
+		return 0;
+	}
+	default:
+		return 0;
+	}
 }
 
 bool ControlHost::eventFilter(QObject *, QEvent *event)
 {
+	switch(event->type())
+	{
+	case QEvent::Resize:
+		// Windows that are drawn by the program have scroll bars, see MfcWidget
+		if(!dynamic_cast<MfcWidget *>(m_widget))
+			DispatchEvent(WM_SIZE, m_widget->isMaximized() ? SIZE_MAXIMIZED : SIZE_RESTORED, MAKELPARAM(m_widget->width(), m_widget->height()));
+		break;
+	case QEvent::Show:
+	case QEvent::Hide:
+		if(!event->spontaneous())
+			DispatchEvent(WM_SHOWWINDOW, event->type() == QEvent::Show);
+		break;
+	case QEvent::Close:
+		if(!m_wnd || m_className == L"#32770")
+			break;
+		event->ignore();
+		DispatchEvent(WM_CLOSE);
+		return true;
+	case QEvent::WindowActivate:
+	case QEvent::WindowDeactivate:
+		if(m_widget->isWindow())
+			DispatchEvent(WM_ACTIVATE, event->type() == QEvent::WindowActivate ? WA_ACTIVE : WA_INACTIVE);
+		break;
+	case QEvent::DragEnter:
+	case QEvent::DragMove:
+		if(auto drop = static_cast<QDropEvent *>(event); m_acceptFiles && drop->mimeData()->hasUrls())
+		{
+			drop->acceptProposedAction();
+			return true;
+		}
+		break;
+	case QEvent::Drop:
+		if(auto drop = static_cast<QDropEvent *>(event); m_acceptFiles && drop->mimeData()->hasUrls())
+		{
+			HDROP__ files;
+			for(const QUrl &url : drop->mimeData()->urls())
+			{
+				if(url.isLocalFile())
+					files.files.push_back(url.toLocalFile().toStdWString());
+			}
+			drop->acceptProposedAction();
+			DispatchEvent(WM_DROPFILES, reinterpret_cast<WPARAM>(&files));
+			return true;
+		}
+		break;
+	default:
+		break;
+	}
+	if(!m_edit)
+		return false;
+
 	switch(event->type())
 	{
 	case QEvent::KeyPress:
@@ -217,20 +483,18 @@ bool ControlHost::eventFilter(QObject *, QEvent *event)
 		auto key = static_cast<QKeyEvent *>(event);
 		if(key->matches(QKeySequence::Paste))
 		{
-			Dispatch(WM_PASTE, 0, 0);
+			DispatchEvent(WM_PASTE);
 			return true;
 		}
 		const QString text = key->text();
 		if(text.isEmpty() || !text.at(0).isPrint() || (key->modifiers() & (Qt::ControlModifier | Qt::AltModifier)))
 			return false;  // Cursor movement, deletion, shortcuts...
 		for(const char32_t c : text.toStdU32String())
-			Dispatch(WM_CHAR, c, 1);
+			DispatchEvent(WM_CHAR, c, 1);
 		return true;
 	}
 	case QEvent::MouseButtonRelease:
-		if(static_cast<QMouseEvent *>(event)->button() == Qt::MiddleButton)
-			return true;  // The X11 selection must not bypass input validation
-		break;
+		return static_cast<QMouseEvent *>(event)->button() == Qt::MiddleButton;  // The X11 selection must not bypass input validation
 	case QEvent::ContextMenu:
 	{
 		QMenu *menu = m_edit->createStandardContextMenu();
@@ -238,170 +502,1899 @@ bool ControlHost::eventFilter(QObject *, QEvent *event)
 		if(auto paste = menu->findChild<QAction *>("edit-paste"))
 		{
 			paste->disconnect(m_edit);
-			connect(paste, &QAction::triggered, this, [this] { Dispatch(WM_PASTE, 0, 0); });
+			connect(paste, &QAction::triggered, this, [this] { DispatchEvent(WM_PASTE); });
 		}
 		menu->popup(static_cast<QContextMenuEvent *>(event)->globalPos());
 		return true;
 	}
 	default:
-		break;
+		return false;
+	}
+}
+
+////////////////////////////////////////////////////////////////////////////////
+// Windows that are drawn by the program
+
+MfcWidget::MfcWidget(QWidget *parent)
+	: QAbstractScrollArea{parent}
+	, m_picture{1, 1, QImage::Format_RGB32}
+{
+	setFrameShape(QFrame::NoFrame);
+	setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+	setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+	viewport()->setMouseTracking(true);
+	viewport()->setAttribute(Qt::WA_OpaquePaintEvent);
+	viewport()->setAutoFillBackground(false);
+	for(QScrollBar *bar : {horizontalScrollBar(), verticalScrollBar()})
+	{
+		const UINT message = bar == verticalScrollBar() ? WM_VSCROLL : WM_HSCROLL;
+		connect(bar, &QScrollBar::actionTriggered, this, [=, this](int action) {
+			UINT code = SB_THUMBTRACK;
+			switch(action)
+			{
+			case QAbstractSlider::SliderSingleStepAdd: code = SB_LINEDOWN; break;
+			case QAbstractSlider::SliderSingleStepSub: code = SB_LINEUP; break;
+			case QAbstractSlider::SliderPageStepAdd: code = SB_PAGEDOWN; break;
+			case QAbstractSlider::SliderPageStepSub: code = SB_PAGEUP; break;
+			case QAbstractSlider::SliderToMinimum: code = SB_TOP; break;
+			case QAbstractSlider::SliderToMaximum: code = SB_BOTTOM; break;
+			}
+			if(ControlHost *host = ControlHost::Of(this))
+				host->DispatchEvent(message, static_cast<WPARAM>(MAKELONG(code, code == SB_THUMBTRACK ? bar->sliderPosition() : 0)));
+			// The program decides about the new position
+			bar->setSliderPosition(bar->value());
+		});
+		connect(bar, &QScrollBar::sliderReleased, this, [=, this] {
+			if(ControlHost *host = ControlHost::Of(this))
+				host->DispatchEvent(message, SB_ENDSCROLL);
+		});
+	}
+}
+
+void MfcWidget::InvalidateArea(const QRect &rect)
+{
+	const QRect visible = rect & viewport()->rect();
+	m_update += visible;
+	viewport()->update(visible);
+}
+
+void MfcWidget::Changed(const QRect &rect)
+{
+	if(!m_inPaintEvent && !rect.isEmpty())
+		viewport()->update(rect);
+}
+
+void MfcWidget::UpdateSize()
+{
+	const QSize size = viewport()->size().expandedTo({1, 1});
+	if(size == m_picture.size())
+		return;
+	QImage picture{size, QImage::Format_RGB32};
+	picture.fill(0);
+	QPainter{&picture}.drawImage(0, 0, m_picture);
+	m_picture = picture;
+	m_erase = true;
+	InvalidateArea(viewport()->rect());
+	if(ControlHost *host = ControlHost::Of(this))
+		host->DispatchEvent(WM_SIZE, SIZE_RESTORED, MAKELPARAM(size.width(), size.height()));
+}
+
+void MfcWidget::PaintNow()
+{
+	// Showing or hiding a scroll bar in response to a new size changes the size again, which Qt does not report in all cases
+	for(int i = 0; i < 4 && viewport()->size() != m_picture.size(); i++)
+		UpdateSize();
+	ControlHost *host = ControlHost::Of(this);
+	if(m_update.isEmpty() || !host)
+		return;
+	host->DispatchEvent(WM_PAINT);
+}
+
+void MfcWidget::ScrollArea(int dx, int dy, const QRect &rect)
+{
+	const QRect area = rect & m_picture.rect(), target = area.translated(dx, dy) & area;
+	if(!target.isEmpty())
+	{
+		const QImage copy = m_picture.copy(target.translated(-dx, -dy));
+		QPainter{&m_picture}.drawImage(target.topLeft(), copy);
+	}
+	const QRegion moved = (m_update & area).translated(dx, dy) & area;
+	m_update = (m_update - area) + moved + (QRegion{area} - target);
+	viewport()->update(area);
+}
+
+void MfcWidget::paintEvent(QPaintEvent *event)
+{
+	m_inPaintEvent = true;
+	PaintNow();
+	m_inPaintEvent = false;
+	QPainter{viewport()}.drawImage(event->rect(), m_picture, event->rect());
+}
+
+static WPARAM MouseKeys(Qt::MouseButtons buttons, Qt::KeyboardModifiers modifiers)
+{
+	return static_cast<WPARAM>(((buttons & Qt::LeftButton) ? MK_LBUTTON : 0) | ((buttons & Qt::RightButton) ? MK_RBUTTON : 0) | ((buttons & Qt::MiddleButton) ? MK_MBUTTON : 0)
+		| ((modifiers & Qt::ShiftModifier) ? MK_SHIFT : 0) | ((modifiers & Qt::ControlModifier) ? MK_CONTROL : 0));
+}
+
+void MfcWidget::MouseMessage(UINT message, QMouseEvent *event, WPARAM extra)
+{
+	ControlHost *host = ControlHost::Of(this);
+	if(!host)
+		return;
+	const QPoint pos = event->position().toPoint();
+	const WPARAM wParam = MouseKeys(event->buttons(), event->modifiers()) | (extra << 16);
+	const LPARAM lParam = MAKELPARAM(pos.x(), pos.y());
+	const QPointer<ControlHost> alive{host};
+	if(!host->PreTranslate(message, wParam, lParam) && alive)
+		host->DispatchEvent(message, wParam, lParam);
+}
+
+bool MfcWidget::viewportEvent(QEvent *event)
+{
+	ControlHost *host = ControlHost::Of(this);
+	const auto button = [&](UINT left, UINT right, UINT middle, UINT other) {
+		auto mouse = static_cast<QMouseEvent *>(event);
+		switch(mouse->button())
+		{
+		case Qt::LeftButton: MouseMessage(left, mouse); break;
+		case Qt::RightButton: MouseMessage(right, mouse); break;
+		case Qt::MiddleButton: MouseMessage(middle, mouse); break;
+		case Qt::BackButton: MouseMessage(other, mouse, 1); break;
+		case Qt::ForwardButton: MouseMessage(other, mouse, 2); break;
+		default: break;
+		}
+	};
+	switch(event->type())
+	{
+	case QEvent::Resize:
+		UpdateSize();
+		return true;
+	case QEvent::MouseButtonPress:
+		if(host)
+		{
+			FromQt([&] {
+				if(auto view = dynamic_cast<CView *>(host->m_wnd); view && view->GetParentFrame())
+					view->GetParentFrame()->SetActiveView(view);
+			});
+		}
+		button(WM_LBUTTONDOWN, WM_RBUTTONDOWN, WM_MBUTTONDOWN, WM_XBUTTONDOWN);
+		return true;
+	case QEvent::MouseButtonRelease:
+		button(WM_LBUTTONUP, WM_RBUTTONUP, WM_MBUTTONUP, WM_XBUTTONUP);
+		return true;
+	case QEvent::MouseButtonDblClick:
+		button(WM_LBUTTONDBLCLK, WM_RBUTTONDBLCLK, WM_MBUTTONDOWN, WM_XBUTTONDOWN);
+		return true;
+	case QEvent::MouseMove:
+		if(host)
+		{
+			SetCursorWindow(host->Handle());
+			host->DispatchEvent(WM_SETCURSOR, reinterpret_cast<WPARAM>(host->Handle()), MAKELPARAM(HTCLIENT, WM_MOUSEMOVE));
+		}
+		MouseMessage(WM_MOUSEMOVE, static_cast<QMouseEvent *>(event));
+		return true;
+	case QEvent::Leave:
+		if(host)
+			host->DispatchEvent(WM_MOUSELEAVE);
+		return true;
+	case QEvent::Wheel:
+	{
+		auto wheel = static_cast<QWheelEvent *>(event);
+		const QPoint pos = wheel->globalPosition().toPoint();
+		QPoint delta = wheel->angleDelta();
+		if((wheel->modifiers() & Qt::AltModifier) && !delta.y())
+			delta = delta.transposed();  // Qt exchanges the directions
+		for(const auto &[message, amount] : {std::pair{WM_MOUSEWHEEL, delta.y()}, {WM_MOUSEHWHEEL, -delta.x()}})
+		{
+			const WPARAM wParam = MouseKeys(wheel->buttons(), wheel->modifiers()) | (static_cast<WPARAM>(amount & 0xFFFF) << 16);
+			const LPARAM lParam = MAKELPARAM(pos.x(), pos.y());
+			if(amount && ControlHost::Of(this) && !host->PreTranslate(static_cast<UINT>(message), wParam, lParam) && ControlHost::Of(this))
+				host->DispatchEvent(static_cast<UINT>(message), wParam, lParam);
+		}
+		event->accept();
+		return true;
+	}
+	case QEvent::ContextMenu:
+		if(auto menu = static_cast<QContextMenuEvent *>(event); host && menu->reason() != QContextMenuEvent::Mouse)
+			host->DispatchEvent(WM_CONTEXTMENU, reinterpret_cast<WPARAM>(host->Handle()), -1);
+		return true;
+	default:
+		return QAbstractScrollArea::viewportEvent(event);
+	}
+}
+
+////////////////////////////////////////////////////////////////////////////////
+// Message maps
+
+const CRuntimeClass CObject::classCObject{"CObject", nullptr, nullptr};
+const CRuntimeClass CWnd::classCWnd{"CWnd", nullptr, &CObject::classCObject};
+const CRuntimeClass CFrameWnd::classCFrameWnd{"CFrameWnd", nullptr, &CWnd::classCWnd};
+const CRuntimeClass CMDIFrameWnd::classCMDIFrameWnd{"CMDIFrameWnd", nullptr, &CFrameWnd::classCFrameWnd};
+const CRuntimeClass CMDIChildWnd::classCMDIChildWnd{"CMDIChildWnd", nullptr, &CFrameWnd::classCFrameWnd};
+const CRuntimeClass CDocument::classCDocument{"CDocument", nullptr, &CObject::classCObject};
+const CRuntimeClass CView::classCView{"CView", nullptr, &CWnd::classCWnd};
+const CRuntimeClass CScrollView::classCScrollView{"CScrollView", nullptr, &CView::classCView};
+const SIZE CScrollView::sizeDefault{0, 0};
+const RECT CFrameWnd::rectDefault{0, 0, 0, 0};
+
+const AFX_MSGMAP *CCmdTarget::GetThisMessageMap()
+{
+	static const AFX_MSGMAP map{nullptr, {}};
+	return &map;
+}
+const AFX_MSGMAP *CCmdTarget::GetMessageMap() const { return GetThisMessageMap(); }
+
+bool CCmdTarget::FindHandler(AFX_MSGMAP_ENTRY::Kind kind, UINT message, int code, UINT id, WPARAM w, LPARAM l, LRESULT &result, bool call)
+{
+	for(const AFX_MSGMAP *map = GetMessageMap(); map; map = map->baseMap ? map->baseMap() : nullptr)
+	{
+		for(const AFX_MSGMAP_ENTRY &entry : map->entries)
+		{
+			if(entry.kind != kind)
+				continue;
+			const bool matches = (kind == AFX_MSGMAP_ENTRY::Message) ? entry.message == message
+				: (kind == AFX_MSGMAP_ENTRY::Reflect) ? entry.code == code
+				: (kind == AFX_MSGMAP_ENTRY::UpdateUI || entry.code == code) && id >= entry.id && id <= entry.lastID;
+			if(matches && (!call || entry.handler(this, w, l, result)))
+				return true;
+		}
 	}
 	return false;
 }
+
+BOOL CCmdTarget::OnCmdMsg(UINT id, int code, void *extra, AFX_CMDHANDLERINFO *info)
+{
+	AFX_CMDINFO command;
+	command.id = id;
+	command.code = code;
+	const bool update = (code == CN_UPDATE_COMMAND_UI);
+	if(update)
+		command.cmdUI = static_cast<CCmdUI *>(extra);
+	LRESULT result = 0;
+	const bool found = FindHandler(update ? AFX_MSGMAP_ENTRY::UpdateUI : AFX_MSGMAP_ENTRY::Command, 0, code, id, 0, reinterpret_cast<LPARAM>(&command), result, !info);
+	if(found && info)
+		info->pTarget = this;
+	return found;
+}
+
+static int g_waitCursors = 0;
+void CCmdTarget::BeginWaitCursor()
+{
+	if(!g_waitCursors++)
+		QApplication::setOverrideCursor(Qt::WaitCursor);
+}
+void CCmdTarget::EndWaitCursor()
+{
+	if(g_waitCursors > 0 && !--g_waitCursors)
+		QApplication::restoreOverrideCursor();
+}
+CWaitCursor::CWaitCursor() { CCmdTarget{}.BeginWaitCursor(); }
+CWaitCursor::~CWaitCursor() { CCmdTarget{}.EndWaitCursor(); }
+
+////////////////////////////////////////////////////////////////////////////////
+// GDI objects
+
+// Objects that were not created through their class. The wrappers do not own them.
+template <typename T>
+static T *Wrap(HGDIOBJ handle)
+{
+	static auto &wrappers = *new QHash<HGDIOBJ, T *>;
+	if(!handle)
+		return nullptr;
+	T *&wrapper = wrappers[handle];
+	if(!wrapper)
+		wrapper = new T;
+	wrapper->m_hObject = handle;
+	return wrapper;
+}
+template <typename T>
+T *CDC::Select(T *object) { return Wrap<T>(::SelectObject(m_hDC, object->GetSafeHandle())); }
+template CPen *CDC::Select(CPen *);
+template CBrush *CDC::Select(CBrush *);
+template CFont *CDC::Select(CFont *);
+template CBitmap *CDC::Select(CBitmap *);
+template CGdiObject *CDC::Select(CGdiObject *);
+CBrush *CBrush::FromHandle(HBRUSH brush) { return Wrap<CBrush>(brush); }
+CFont *CFont::FromHandle(HFONT font) { return Wrap<CFont>(font); }
+CGdiObject *CDC::SelectStockObject(int index) { return Wrap<CGdiObject>(::SelectObject(m_hDC, ::GetStockObject(index))); }
+
+BOOL CFont::CreateFont(int height, int width, int escapement, int orientation, int weight, BYTE italic, BYTE underline, BYTE strikeOut, BYTE charSet, BYTE outPrecision, BYTE clipPrecision, BYTE quality, BYTE pitch, LPCTSTR name)
+{
+	LOGFONT font{};
+	font.lfHeight = height;
+	font.lfWidth = width;
+	font.lfEscapement = escapement;
+	font.lfOrientation = orientation;
+	font.lfWeight = weight;
+	font.lfItalic = italic;
+	font.lfUnderline = underline;
+	font.lfStrikeOut = strikeOut;
+	font.lfCharSet = charSet;
+	font.lfOutPrecision = outPrecision;
+	font.lfClipPrecision = clipPrecision;
+	font.lfQuality = quality;
+	font.lfPitchAndFamily = pitch;
+	CopyOut(name, font.lfFaceName, static_cast<int>(std::size(font.lfFaceName)));
+	return CreateFontIndirect(&font);
+}
+BOOL CBitmap::CreateCompatibleBitmap(CDC *dc, int width, int height) { return Attach(::CreateCompatibleBitmap(dc->m_hDC, width, height)); }
+
+CDC *CDC::FromHandle(HDC dc)
+{
+	if(!dc)
+		return nullptr;
+	if(!dc->wrapper)
+		dc->wrapper = std::make_unique<CDC>();
+	dc->wrapper->m_hDC = dc;
+	return dc->wrapper.get();
+}
+CBrush *CDC::GetHalftoneBrush()
+{
+	static BrushObject brush;
+	brush.stock = true;
+	brush.halftone = true;
+	return CBrush::FromHandle(&brush);
+}
+void CDC::FillSolidRect(const RECT *r, COLORREF color)
+{
+	SetBkColor(color);
+	BrushObject brush;
+	brush.color = color;
+	::FillRect(m_hDC, r, &brush);
+}
+void CDC::Draw3dRect(const RECT *r, COLORREF topLeft, COLORREF bottomRight)
+{
+	const int w = r->right - r->left, h = r->bottom - r->top;
+	FillSolidRect(r->left, r->top, w - 1, 1, topLeft);
+	FillSolidRect(r->left, r->top, 1, h - 1, topLeft);
+	FillSolidRect(r->right - 1, r->top, 1, h, bottomRight);
+	FillSolidRect(r->left, r->bottom - 1, w, 1, bottomRight);
+}
+
+CPaintDC::CPaintDC(CWnd *wnd)
+	: m_wnd{wnd}
+{
+	m_hDC = ::GetDC(wnd->m_hWnd);
+	m_ps.hdc = m_hDC;
+	auto widget = dynamic_cast<MfcWidget *>(ToWidget(wnd->m_hWnd));
+	if(!widget)
+		return;
+	m_hDC->s.clip = std::exchange(widget->m_update, QRegion{});
+	m_hDC->s.clipped = true;
+	const QRect r = m_hDC->s.clip.boundingRect();
+	m_ps.rcPaint = {r.left(), r.top(), r.left() + r.width(), r.top() + r.height()};
+	if(std::exchange(widget->m_erase, false))
+		m_ps.fErase = !wnd->SendMessage(WM_ERASEBKGND, reinterpret_cast<WPARAM>(m_hDC));
+}
+CPaintDC::~CPaintDC() { ::ReleaseDC(m_wnd->m_hWnd, Detach()); }
+CClientDC::CClientDC(CWnd *wnd) : m_hWnd{wnd->GetSafeHwnd()} { m_hDC = ::GetDC(m_hWnd); }
+CClientDC::~CClientDC() { ::ReleaseDC(m_hWnd, Detach()); }
+CWindowDC::CWindowDC(CWnd *wnd) : m_hWnd{wnd->GetSafeHwnd()} { m_hDC = ::GetWindowDC(m_hWnd); }
+CWindowDC::~CWindowDC() { ::ReleaseDC(m_hWnd, Detach()); }
+
+CMenu *CMenu::FromHandle(HMENU menu)
+{
+	if(!menu)
+		return nullptr;
+	if(!menu->wrapper)
+		menu->wrapper = std::make_unique<CMenu>();
+	menu->wrapper->m_hMenu = menu;
+	return menu->wrapper.get();
+}
+BOOL CMenu::LoadMenu(UINT id) { return Attach(LoadMenuResource(static_cast<int>(id))); }
+int CMenu::GetMenuString(UINT id, CString &text, UINT flags) const
+{
+	const int length = ::GetMenuString(m_hMenu, id, nullptr, 0, flags);
+	::GetMenuString(m_hMenu, id, text.GetBufferSetLength(length + 1), length + 1, flags);
+	text.ReleaseBuffer();
+	return length;
+}
+BOOL CMenu::TrackPopupMenu(UINT flags, int x, int y, CWnd *wnd, const RECT *rect) { return ::TrackPopupMenu(m_hMenu, flags, x, y, 0, wnd->GetSafeHwnd(), rect); }
 
 ////////////////////////////////////////////////////////////////////////////////
 // CWnd
 
 CWnd::~CWnd()
 {
-	if(m_host)
-		m_host->m_wnd = nullptr;
+	if(ControlHost *host = ControlHost::Of(m_hWnd); host && host->m_wnd == this)
+		host->m_wnd = nullptr;
 }
 
-BOOL CWnd::SubclassDlgItem(UINT id, CWnd *parent)
+CWnd *CWnd::FromHandle(HWND hwnd)
 {
-	m_host = ControlHost::Find(ToWidget(parent->m_hWnd), static_cast<int>(id));
-	if(!m_host)
+	ControlHost *host = ControlHost::Of(hwnd);
+	return host ? host->Wnd() : nullptr;
+}
+CWnd *CWnd::FromHandlePermanent(HWND hwnd)
+{
+	ControlHost *host = ControlHost::Of(hwnd);
+	return host ? host->m_wnd : nullptr;
+}
+
+BOOL CWnd::SubclassWindow(HWND hwnd)
+{
+	ControlHost *host = ControlHost::Of(hwnd);
+	if(!host)
 		return FALSE;
-	m_host->m_wnd = this;
-	m_hWnd = ToHandle(m_host->m_widget);
-	QObject::connect(m_host, &QObject::destroyed, m_host, [this] { m_host = nullptr; m_hWnd = nullptr; });
+	if(host->m_wnd && host->m_wnd != this)
+		host->m_wnd->m_hWnd = nullptr;
+	host->m_wnd = this;
+	m_hWnd = hwnd;
+	PreSubclassWindow();
+	return TRUE;
+}
+HWND CWnd::UnsubclassWindow()
+{
+	if(ControlHost *host = ControlHost::Of(m_hWnd))
+		host->m_wnd = nullptr;
+	return std::exchange(m_hWnd, nullptr);
+}
+
+BOOL CWnd::Create(LPCTSTR className, LPCTSTR name, DWORD style, const RECT &rect, CWnd *parent, UINT id, CCreateContext *context)
+{
+	return CreateEx(0, className, name, style | WS_CHILD, rect, parent, id, context);
+}
+
+BOOL CWnd::CreateEx(DWORD exStyle, LPCTSTR className, LPCTSTR name, DWORD style, const RECT &rect, CWnd *parent, UINT id, LPVOID param)
+{
+	CREATESTRUCT cs{};
+	cs.lpCreateParams = param;
+	cs.hwndParent = parent->GetSafeHwnd();
+	cs.x = rect.left;
+	cs.y = rect.top;
+	cs.cx = rect.right - rect.left;
+	cs.cy = rect.bottom - rect.top;
+	cs.style = static_cast<LONG>(style);
+	cs.dwExStyle = exStyle;
+	cs.lpszName = name;
+	cs.lpszClass = className;
+	if(!PreCreateWindow(cs))
+	{
+		PostNcDestroy();
+		return FALSE;
+	}
+	style = static_cast<DWORD>(cs.style);
+
+	static constexpr const char *controls[] = {"Button", "Static", "Edit", "ComboBox", "ComboBoxEx32", "ListBox", "ScrollBar", "msctls_trackbar32", "msctls_progress32", "msctls_updown32", "SysListView32", "SysTreeView32", "SysTabControl32", "SysLink"};
+	const QByteArray type = FromWide(cs.lpszClass).toUtf8(), text = FromWide(cs.lpszName).toUtf8();
+	const auto known = std::find_if(std::begin(controls), std::end(controls), [&](const char *c) { return !type.compare(c, Qt::CaseInsensitive); });
+	QWidget *parentWidget = ToWidget(cs.hwndParent);
+	ControlHost *host = nullptr;
+	if(known != std::end(controls))
+	{
+		DialogControl control{*known, text.constData(), static_cast<int>(id), style, 0, 0, cs.cx, cs.cy};
+		host = CreateNativeControl(control, parentWidget);
+	} else
+		host = new ControlHost{new MfcWidget{parentWidget}, static_cast<int>(id), style, FromWide(cs.lpszClass).toStdWString()};
+	host->m_exStyle = cs.dwExStyle;
+	host->m_widget->setGeometry(cs.x, cs.y, cs.cx, cs.cy);
+	SubclassWindow(host->Handle());
+	const HWND created = m_hWnd;
+	if(host->Dispatch(WM_CREATE, 0, reinterpret_cast<LPARAM>(&cs)) == -1)
+	{
+		::DestroyWindow(created);
+		return FALSE;
+	}
+	if(style & WS_VISIBLE)
+		host->m_widget->show();
 	return TRUE;
 }
 
-DWORD CWnd::GetStyle() const { return m_host ? m_host->m_style : 0; }
+BOOL CWnd::DestroyWindow() { return ::DestroyWindow(m_hWnd); }
 
-int CWnd::GetWindowText(TCHAR *buffer, int size) const
+BOOL CWnd::ModifyStyle(DWORD remove, DWORD add, UINT)
 {
-	return CopyOut(m_host ? m_host->Text().toStdWString() : std::wstring{}, buffer, size);
+	const auto old = GetStyle();
+	::SetWindowLongPtr(m_hWnd, GWL_STYLE, static_cast<LONG_PTR>((old & ~remove) | add));
+	return old != GetStyle();
 }
+BOOL CWnd::ModifyStyleEx(DWORD remove, DWORD add, UINT)
+{
+	const auto old = GetExStyle();
+	::SetWindowLongPtr(m_hWnd, GWL_EXSTYLE, static_cast<LONG_PTR>((old & ~remove) | add));
+	return old != GetExStyle();
+}
+
+CFrameWnd *CWnd::GetParentFrame() const
+{
+	for(HWND hwnd = ::GetParent(m_hWnd); hwnd; hwnd = ::GetParent(hwnd))
+	{
+		if(auto frame = dynamic_cast<CFrameWnd *>(FromHandlePermanent(hwnd)))
+			return frame;
+	}
+	return nullptr;
+}
+CFrameWnd *CWnd::GetTopLevelFrame() const
+{
+	auto frame = const_cast<CFrameWnd *>(dynamic_cast<const CFrameWnd *>(this));
+	if(!frame)
+		frame = GetParentFrame();
+	while(CFrameWnd *parent = frame ? frame->GetParentFrame() : nullptr)
+		frame = parent;
+	return frame;
+}
+CWnd *CWnd::GetTopLevelParent() const { return IsWindow(m_hWnd) ? FromHandle(ToHandle(ToWidget(m_hWnd)->window())) : nullptr; }
 
 void CWnd::GetWindowText(CString &str) const
 {
-	str = CString{m_host ? m_host->Text().toStdWString().c_str() : L""};
+	ControlHost *host = ControlHost::Of(m_hWnd);
+	str = host ? ToCStr(host->Text()) : CString{};
 }
-
-void CWnd::SetWindowText(const TCHAR *text)
+int CWnd::GetWindowTextLength() const
 {
-	if(m_host)
-		m_host->SetText(QString::fromWCharArray(text));
+	CString text;
+	GetWindowText(text);
+	return text.GetLength();
 }
-
-LRESULT CWnd::SendMessage(UINT message, WPARAM wParam, LPARAM lParam) { return WindowProc(message, wParam, lParam); }
-
+int CWnd::GetDlgItemText(int id, CString &text) const
+{
+	ControlHost *host = ControlHost::Of(::GetDlgItem(m_hWnd, id));
+	text = host ? ToCStr(host->Text()) : CString{};
+	return text.GetLength();
+}
 void CWnd::SetDlgItemInt(int id, UINT value, BOOL isSigned)
 {
-	if(ControlHost *host = ControlHost::Find(ToWidget(m_hWnd), id))
+	if(ControlHost *host = ControlHost::Of(::GetDlgItem(m_hWnd, id)))
 		host->SetText(isSigned ? QString::number(static_cast<int>(value)) : QString::number(value));
 }
-
 UINT CWnd::GetDlgItemInt(int id, BOOL *translated, BOOL isSigned) const
 {
 	bool ok = false;
 	UINT value = 0;
-	if(ControlHost *host = ControlHost::Find(ToWidget(m_hWnd), id))
+	if(ControlHost *host = ControlHost::Of(::GetDlgItem(m_hWnd, id)))
 		value = isSigned ? static_cast<UINT>(host->Text().toInt(&ok)) : host->Text().toUInt(&ok);
 	if(translated)
 		*translated = ok;
 	return value;
 }
 
-const AFX_MSGMAP *CWnd::GetThisMessageMap()
+static QAbstractButton *ButtonOf(HWND hwnd) { return IsWindow(hwnd) ? qobject_cast<QAbstractButton *>(ToWidget(hwnd)) : nullptr; }
+static void SetChecked(QAbstractButton *button, bool checked)
 {
-	static const AFX_MSGMAP map{nullptr, {}};
-	return &map;
+	if(!button)
+		return;
+	// Buttons that exclude each other cannot be switched off otherwise
+	const bool exclusive = button->autoExclusive();
+	button->setAutoExclusive(false);
+	button->setChecked(checked);
+	button->setAutoExclusive(exclusive);
+}
+void CWnd::CheckDlgButton(int id, UINT check) { SetChecked(ButtonOf(::GetDlgItem(m_hWnd, id)), check != 0); }
+UINT CWnd::IsDlgButtonChecked(int id) const { auto button = ButtonOf(::GetDlgItem(m_hWnd, id)); return button && button->isChecked(); }
+void CWnd::CheckRadioButton(int first, int last, int checked)
+{
+	for(int id = first; id <= last; id++)
+		CheckDlgButton(id, id == checked);
 }
 
-const AFX_MSGMAP *CWnd::GetMessageMap() const { return GetThisMessageMap(); }
+void CWnd::SendMessageToDescendants(UINT message, WPARAM w, LPARAM l, BOOL deep, BOOL onlyPermanent)
+{
+	ControlHost *host = ControlHost::Of(m_hWnd);
+	if(!host)
+		return;
+	for(ControlHost *child : host->Children())
+	{
+		const HWND hwnd = child->Handle();
+		if(child->m_wnd || !onlyPermanent)
+			::SendMessage(hwnd, message, w, l);
+		if(deep && IsWindow(hwnd))
+			child->Wnd()->SendMessageToDescendants(message, w, l, deep, onlyPermanent);
+	}
+}
+
+CWnd *CWnd::SetActiveWindow()
+{
+	CWnd *old = GetActiveWindow();
+	SetForegroundWindow();
+	return old;
+}
+BOOL CWnd::SetForegroundWindow()
+{
+	if(!IsWindow(m_hWnd))
+		return FALSE;
+	ToWidget(m_hWnd)->window()->raise();
+	ToWidget(m_hWnd)->window()->activateWindow();
+	return TRUE;
+}
+void CWnd::CenterWindow(CWnd *other)
+{
+	if(!IsWindow(m_hWnd))
+		return;
+	QWidget *widget = ToWidget(m_hWnd), *around = other ? ToWidget(other->m_hWnd) : widget->parentWidget();
+	if(around)
+		widget->move(around->window()->geometry().center() - widget->rect().center());
+}
+void CWnd::SetRedraw(BOOL redraw)
+{
+	if(IsWindow(m_hWnd))
+		ToWidget(m_hWnd)->setUpdatesEnabled(redraw);
+}
+void CWnd::ScrollWindow(int dx, int dy, const RECT *rect, const RECT *clip)
+{
+	auto widget = IsWindow(m_hWnd) ? dynamic_cast<MfcWidget *>(ToWidget(m_hWnd)) : nullptr;
+	if(!widget)
+		return;
+	QRect area = widget->viewport()->rect();
+	if(rect)
+		area &= QRect{rect->left, rect->top, rect->right - rect->left, rect->bottom - rect->top};
+	if(clip)
+		area &= QRect{clip->left, clip->top, clip->right - clip->left, clip->bottom - clip->top};
+	widget->ScrollArea(dx, dy, area);
+}
+void CWnd::SetFont(CFont *font, BOOL)
+{
+	if(ControlHost *host = ControlHost::Of(m_hWnd); host && font)
+	{
+		host->m_font = *font;
+		host->m_widget->setFont(ToQFont(host->m_font));
+	}
+}
+CFont *CWnd::GetFont() const
+{
+	ControlHost *host = ControlHost::Of(m_hWnd);
+	return CFont::FromHandle(host && host->m_font ? host->m_font : static_cast<HFONT>(::GetStockObject(DEFAULT_GUI_FONT)));
+}
+HICON CWnd::SetIcon(HICON icon, BOOL)
+{
+	if(IsWindow(m_hWnd) && icon && icon->image)
+		ToWidget(m_hWnd)->setWindowIcon(QPixmap::fromImage(*static_cast<QImage *>(icon->image.get())));
+	return nullptr;
+}
+CMenu *CWnd::GetMenu() const
+{
+	ControlHost *host = ControlHost::Of(m_hWnd);
+	return host ? CMenu::FromHandle(host->m_menu) : nullptr;
+}
+BOOL CWnd::SetMenu(CMenu *menu)
+{
+	ControlHost *host = ControlHost::Of(m_hWnd);
+	auto window = host ? qobject_cast<QMainWindow *>(host->m_widget) : nullptr;
+	if(!window)
+		return FALSE;
+	if(host->m_menu)
+		std::erase(host->m_menu->bars, window->menuBar());
+	host->m_menu = menu ? menu->m_hMenu : nullptr;
+	window->menuBar()->clear();
+	if(host->m_menu)
+	{
+		host->m_menu->bars.push_back(window->menuBar());
+		host->m_menu->Changed();
+	}
+	return TRUE;
+}
+void CWnd::DragAcceptFiles(BOOL accept)
+{
+	if(ControlHost *host = ControlHost::Of(m_hWnd))
+	{
+		host->m_acceptFiles = accept;
+		host->m_widget->setAcceptDrops(accept);
+	}
+}
+
+static MfcWidget *ScrollWidget(HWND hwnd) { return IsWindow(hwnd) ? dynamic_cast<MfcWidget *>(ToWidget(hwnd)) : nullptr; }
+static QScrollBar *BarOf(HWND hwnd, int bar)
+{
+	MfcWidget *widget = ScrollWidget(hwnd);
+	return !widget ? nullptr : bar == SB_VERT ? widget->verticalScrollBar() : widget->horizontalScrollBar();
+}
+int CWnd::SetScrollPos(int bar, int pos, BOOL)
+{
+	QScrollBar *b = BarOf(m_hWnd, bar);
+	if(!b)
+		return 0;
+	const int old = b->value();
+	b->setValue(pos);
+	return old;
+}
+BOOL CWnd::SetScrollInfo(int bar, SCROLLINFO *info, BOOL)
+{
+	QScrollBar *b = BarOf(m_hWnd, bar);
+	if(!b)
+		return FALSE;
+	const int page = (info->fMask & SIF_PAGE) ? static_cast<int>(info->nPage) : b->pageStep();
+	if(info->fMask & SIF_RANGE)
+	{
+		b->setPageStep(page);
+		b->setRange(info->nMin, std::max(info->nMin, info->nMax - std::max(page - 1, 0)));
+		ShowScrollBar(static_cast<UINT>(bar), b->maximum() > b->minimum());
+	}
+	if(info->fMask & SIF_POS)
+		b->setValue(info->nPos);
+	return TRUE;
+}
+BOOL CWnd::GetScrollInfo(int bar, SCROLLINFO *info, UINT mask)
+{
+	const QScrollBar *b = BarOf(m_hWnd, bar);
+	if(!b)
+		return FALSE;
+	info->cbSize = sizeof(SCROLLINFO);
+	info->fMask = mask;
+	info->nMin = b->minimum();
+	info->nMax = b->maximum() + std::max(b->pageStep() - 1, 0);
+	info->nPage = static_cast<UINT>(b->pageStep());
+	info->nPos = b->value();
+	info->nTrackPos = b->sliderPosition();
+	return TRUE;
+}
+void CWnd::SetScrollRange(int bar, int min, int max, BOOL redraw)
+{
+	SCROLLINFO info{sizeof(SCROLLINFO), SIF_RANGE | SIF_PAGE, min, max, 0, 0, 0};
+	SetScrollInfo(bar, &info, redraw);
+}
+void CWnd::GetScrollRange(int bar, int *min, int *max) const
+{
+	const QScrollBar *b = BarOf(m_hWnd, bar);
+	*min = b ? b->minimum() : 0;
+	*max = b ? b->maximum() : 0;
+}
+int CWnd::GetScrollLimit(int bar) { const QScrollBar *b = BarOf(m_hWnd, bar); return b ? b->maximum() : 0; }
+void CWnd::ShowScrollBar(UINT bar, BOOL show)
+{
+	ControlHost *host = ControlHost::Of(m_hWnd);
+	MfcWidget *widget = ScrollWidget(m_hWnd);
+	if(!widget)
+		return;
+	const auto policy = show ? Qt::ScrollBarAlwaysOn : Qt::ScrollBarAlwaysOff;
+	const auto set = [&](DWORD flag) { host->m_style = show ? host->m_style | flag : host->m_style & ~flag; };
+	if(bar == SB_VERT || bar == SB_BOTH)
+	{
+		set(WS_VSCROLL);
+		widget->setVerticalScrollBarPolicy(policy);
+	}
+	if(bar == SB_HORZ || bar == SB_BOTH)
+	{
+		set(WS_HSCROLL);
+		widget->setHorizontalScrollBarPolicy(policy);
+	}
+}
+
+void CDataExchange::Fail() { throw new CUserException; }
+BOOL CWnd::UpdateData(BOOL saveAndValidate)
+{
+	CDataExchange dx;
+	dx.m_bSaveAndValidate = saveAndValidate;
+	dx.m_pDlgWnd = this;
+	try
+	{
+		DoDataExchange(&dx);
+	} catch(CUserException *e)
+	{
+		e->Delete();
+		return FALSE;
+	}
+	return TRUE;
+}
+
+namespace
+{
+struct CurrentMessage { CWnd *wnd; UINT message; WPARAM wParam; LPARAM lParam; };
+}  // namespace
+static std::vector<CurrentMessage> g_messages;
 
 LRESULT CWnd::WindowProc(UINT message, WPARAM wParam, LPARAM lParam)
 {
-	for(const AFX_MSGMAP *map = GetMessageMap(); map; map = map->baseMap ? map->baseMap() : nullptr)
+	struct Entry
 	{
-		for(const AFX_MSGMAP_ENTRY &entry : map->entries)
-		{
-			if(entry.message == message && (message != WM_COMMAND || (entry.id == static_cast<int>(wParam & 0xFFFF) && entry.code == (wParam >> 16))))
-				return entry.handler(this, wParam, lParam);
-		}
-	}
+		explicit Entry(const CurrentMessage &m) { g_messages.push_back(m); }
+		~Entry() { g_messages.pop_back(); }
+	} entry{{this, message, wParam, lParam}};
+
+	LRESULT result = 0;
+	if(message == WM_COMMAND)
+	{
+		if(OnCommand(wParam, lParam))
+			return 1;
+	} else if(message == WM_NOTIFY)
+	{
+		if(lParam && OnNotify(wParam, lParam, &result))
+			return result;
+	} else if(FindHandler(AFX_MSGMAP_ENTRY::Message, message, 0, 0, wParam, lParam, result))
+		return result;
 	return DefWindowProc(message, wParam, lParam);
+}
+
+LRESULT CWnd::Default()
+{
+	if(g_messages.empty())
+		return 0;
+	const CurrentMessage m = g_messages.back();
+	return DefWindowProc(m.message, m.wParam, m.lParam);
 }
 
 LRESULT CWnd::DefWindowProc(UINT message, WPARAM wParam, LPARAM lParam)
 {
-	return m_host ? m_host->DefaultProc(message, wParam, lParam) : 0;
+	ControlHost *host = ControlHost::Of(m_hWnd);
+	return host ? host->DefaultProc(message, wParam, lParam) : 0;
 }
 
-void CWnd::OnChar(UINT nChar, UINT nRepCnt, UINT nFlags)
+BOOL CWnd::OnCommand(WPARAM wParam, LPARAM) { return OnCmdMsg(LOWORD(wParam), HIWORD(wParam), nullptr, nullptr); }
+BOOL CWnd::OnNotify(WPARAM, LPARAM lParam, LRESULT *result)
 {
-	DefWindowProc(WM_CHAR, nChar, static_cast<LPARAM>(nRepCnt | (nFlags << 16)));
+	AFX_CMDINFO info;
+	info.notify = reinterpret_cast<NMHDR *>(lParam);
+	info.id = static_cast<UINT>(info.notify->idFrom);
+	info.code = static_cast<int>(info.notify->code);
+	CWnd *child = FromHandlePermanent(info.notify->hwndFrom);
+	const LPARAM data = reinterpret_cast<LPARAM>(&info);
+	const bool handled = (child && child->FindHandler(AFX_MSGMAP_ENTRY::Reflect, 0, info.code, 0, 0, data, *result)) || FindHandler(AFX_MSGMAP_ENTRY::Notify, 0, info.code, info.id, 0, data, *result);
+	*result = info.result;
+	return handled;
 }
+
+const AFX_MSGMAP *CWnd::GetThisMessageMap() { return CCmdTarget::GetThisMessageMap(); }
+const AFX_MSGMAP *CWnd::GetMessageMap() const { return GetThisMessageMap(); }
 
 ////////////////////////////////////////////////////////////////////////////////
-// CEdit
+// Controls
+
+template <typename T>
+static T *Control(const CWnd *wnd) { return IsWindow(wnd->m_hWnd) ? qobject_cast<T *>(ToWidget(wnd->m_hWnd)) : nullptr; }
+
+int CButton::GetCheck() const { auto b = Control<QAbstractButton>(this); return b && b->isChecked(); }
+void CButton::SetCheck(int check) { SetChecked(Control<QAbstractButton>(this), check != 0); }
 
 void CEdit::GetSel(int &start, int &end) const
 {
 	start = end = 0;
-	if(!m_host || !m_host->m_edit)
-		return;
-	const QLineEdit &edit = *m_host->m_edit;
-	start = edit.hasSelectedText() ? edit.selectionStart() : edit.cursorPosition();
-	end = start + static_cast<int>(edit.selectedText().size());
+	if(auto edit = Control<QLineEdit>(this))
+	{
+		start = edit->hasSelectedText() ? edit->selectionStart() : edit->cursorPosition();
+		end = start + static_cast<int>(edit->selectedText().size());
+	} else if(auto text = Control<QPlainTextEdit>(this))
+	{
+		start = text->textCursor().selectionStart();
+		end = text->textCursor().selectionEnd();
+	}
 }
-
+void CEdit::SetSel(int start, int end, BOOL)
+{
+	if(auto edit = Control<QLineEdit>(this))
+	{
+		if(start < 0)
+			edit->deselect();
+		else
+			edit->setSelection(start, end < 0 ? static_cast<int>(edit->text().size()) : end - start);
+	}
+}
 void CEdit::ReplaceSel(const TCHAR *text, BOOL)
 {
-	if(m_host && m_host->m_edit)
-		m_host->m_edit->insert(QString::fromWCharArray(text));
+	if(auto edit = Control<QLineEdit>(this))
+		edit->insert(FromWide(text));
+	else if(auto multiLine = Control<QPlainTextEdit>(this))
+		multiLine->insertPlainText(FromWide(text).remove('\r'));
+}
+UINT CEdit::GetLimitText() const { auto edit = Control<QLineEdit>(this); return edit ? static_cast<UINT>(edit->maxLength()) : 0; }
+void CEdit::SetLimitText(UINT size)
+{
+	if(auto edit = Control<QLineEdit>(this))
+		edit->setMaxLength(size ? static_cast<int>(size) : 30000);
+}
+BOOL CEdit::SetReadOnly(BOOL readOnly)
+{
+	if(auto edit = Control<QLineEdit>(this))
+		edit->setReadOnly(readOnly);
+	else if(auto text = Control<QPlainTextEdit>(this))
+		text->setReadOnly(readOnly);
+	return TRUE;
 }
 
-UINT CEdit::GetLimitText() const { return m_host && m_host->m_edit ? static_cast<UINT>(m_host->m_edit->maxLength()) : 0; }
+int CComboBox::AddString(LPCTSTR text) { return InsertString(-1, text); }
+int CComboBox::InsertString(int index, LPCTSTR text)
+{
+	auto box = Control<QComboBox>(this);
+	if(!box)
+		return CB_ERR;
+	const QSignalBlocker blocker{box};
+	const int current = box->currentIndex(), pos = index < 0 ? box->count() : index;
+	box->insertItem(pos, FromWide(text));
+	if(current < 0)
+		box->setCurrentIndex(-1);  // Qt selects the first item
+	return pos;
+}
+int CComboBox::DeleteString(UINT index) { auto box = Control<QComboBox>(this); if(!box) return CB_ERR; box->removeItem(static_cast<int>(index)); return box->count(); }
+void CComboBox::ResetContent() { if(auto box = Control<QComboBox>(this)) { const QSignalBlocker blocker{box}; box->clear(); } }
+int CComboBox::GetCount() const { auto box = Control<QComboBox>(this); return box ? box->count() : 0; }
+int CComboBox::GetCurSel() const { auto box = Control<QComboBox>(this); return box ? box->currentIndex() : CB_ERR; }
+int CComboBox::SetCurSel(int index)
+{
+	auto box = Control<QComboBox>(this);
+	if(!box)
+		return CB_ERR;
+	const QSignalBlocker blocker{box};
+	box->setCurrentIndex(index < box->count() ? index : -1);
+	box->update();
+	return box->currentIndex();
+}
+DWORD_PTR CComboBox::GetItemData(int index) const { auto box = Control<QComboBox>(this); return box ? static_cast<DWORD_PTR>(box->itemData(index).toULongLong()) : 0; }
+int CComboBox::SetItemData(int index, DWORD_PTR data) { if(auto box = Control<QComboBox>(this)) box->setItemData(index, static_cast<qulonglong>(data)); return 0; }
+
+int CListBox::AddString(LPCTSTR text)
+{
+	auto list = Control<QListWidget>(this);
+	if(!list)
+		return LB_ERR;
+	list->addItem(FromWide(text));
+	return list->count() - 1;
+}
+void CListBox::ResetContent() { if(auto list = Control<QListWidget>(this)) { const QSignalBlocker blocker{list}; list->clear(); } }
+int CListBox::GetCurSel() const { auto list = Control<QListWidget>(this); return list ? list->currentRow() : LB_ERR; }
+int CListBox::SetCurSel(int index) { if(auto list = Control<QListWidget>(this)) { const QSignalBlocker blocker{list}; list->setCurrentRow(index); } return index; }
+DWORD_PTR CListBox::GetItemData(int index) const { auto list = Control<QListWidget>(this); return list && list->item(index) ? static_cast<DWORD_PTR>(list->item(index)->data(Qt::UserRole).toULongLong()) : 0; }
+int CListBox::SetItemData(int index, DWORD_PTR data) { if(auto list = Control<QListWidget>(this); list && list->item(index)) list->item(index)->setData(Qt::UserRole, static_cast<qulonglong>(data)); return 0; }
+int CListBox::GetItemRect(int index, RECT *rect) const
+{
+	auto list = Control<QListWidget>(this);
+	if(!list || !list->item(index))
+		return LB_ERR;
+	const QRect r = list->visualItemRect(list->item(index));
+	*rect = {r.left(), r.top(), r.left() + r.width(), r.top() + r.height()};
+	return 0;
+}
+
+static SpinWidget *Spin(const CWnd *wnd) { return IsWindow(wnd->m_hWnd) ? dynamic_cast<SpinWidget *>(ToWidget(wnd->m_hWnd)) : nullptr; }
+int CSpinButtonCtrl::GetPos32(BOOL *error) const
+{
+	SpinWidget *spin = Spin(this);
+	if(error)
+		*error = !spin;
+	if(!spin)
+		return 0;
+	if(ControlHost *buddy = ControlHost::Of(spin->m_buddy))
+	{
+		bool ok = false;
+		const int pos = buddy->Text().toInt(&ok);
+		if(error)
+			*error = !ok;
+		if(ok)
+			spin->m_pos = std::clamp(pos, std::min(spin->m_min, spin->m_max), std::max(spin->m_min, spin->m_max));
+	}
+	return spin->m_pos;
+}
+int CSpinButtonCtrl::GetPos() const { return static_cast<short>(GetPos32()); }
+int CSpinButtonCtrl::SetPos32(int pos) { SpinWidget *spin = Spin(this); if(!spin) return 0; const int old = spin->m_pos; spin->SetPos(pos); return old; }
+int CSpinButtonCtrl::SetPos(int pos) { return SetPos32(pos); }
+void CSpinButtonCtrl::SetRange32(int low, int high) { if(SpinWidget *spin = Spin(this)) { spin->m_min = low; spin->m_max = high; } }
+void CSpinButtonCtrl::SetRange(short low, short high) { SetRange32(low, high); }
+
+int CSliderCtrl::GetPos() const { auto slider = Control<QSlider>(this); return slider ? slider->value() : 0; }
+void CSliderCtrl::SetPos(int pos) { if(auto slider = Control<QSlider>(this)) { const QSignalBlocker blocker{slider}; slider->setValue(pos); } }
+void CSliderCtrl::SetRange(int min, int max, BOOL) { if(auto slider = Control<QSlider>(this)) { const QSignalBlocker blocker{slider}; slider->setRange(min, max); } }
+void CSliderCtrl::SetTicFreq(int freq) { if(auto slider = Control<QSlider>(this)) slider->setTickInterval(freq); }
+int CSliderCtrl::SetPageSize(int size) { if(auto slider = Control<QSlider>(this)) slider->setPageStep(size); return 0; }
+
+BOOL CToolTipCtrl::Create(CWnd *, DWORD) { return TRUE; }
+void CToolTipCtrl::Pop() { QToolTip::hideText(); }
+
+// Used by parts of the program that are not ported yet
+BOOL CTabCtrl::Create(DWORD, const RECT &, CWnd *, UINT) { AfxNotImplemented("Tabs"); }
+int CTabCtrl::GetItemCount() const { return 0; }
+int CTabCtrl::GetCurSel() const { return -1; }
+int CTabCtrl::SetCurSel(int) { return -1; }
+BOOL CTabCtrl::GetItem(int, TCITEM *) const { return FALSE; }
+LONG CTabCtrl::InsertItem(int, TCITEM *) { return -1; }
+BOOL CTabCtrl::DeleteAllItems() { return TRUE; }
+CImageList *CTabCtrl::SetImageList(CImageList *) { return nullptr; }
+void CTabCtrl::AdjustRect(BOOL, RECT *) {}
+HTREEITEM CTreeCtrl::GetSelectedItem() const { return nullptr; }
+HTREEITEM CTreeCtrl::GetNextItem(HTREEITEM, UINT) const { return nullptr; }
+HTREEITEM CTreeCtrl::GetFirstVisibleItem() const { return nullptr; }
+BOOL CTreeCtrl::SelectItem(HTREEITEM) { return FALSE; }
+BOOL CTreeCtrl::GetItemRect(HTREEITEM, RECT *, BOOL) const { return FALSE; }
+BOOL CToolBarCtrl::Create(DWORD, const RECT &, CWnd *, UINT) { AfxNotImplemented("Tool bars"); }
+BOOL CToolBarCtrl::AddButtons(int, TBBUTTON *) { return FALSE; }
+BOOL CToolBarCtrl::SetState(int, UINT) { return FALSE; }
+BOOL CToolBarCtrl::SetButtonSize(CSize) { return FALSE; }
+BOOL CToolBarCtrl::SetBitmapSize(CSize) { return FALSE; }
+CImageList *CToolBarCtrl::SetImageList(CImageList *) { return nullptr; }
+CImageList *CToolBarCtrl::SetDisabledImageList(CImageList *) { return nullptr; }
+BOOL CToolBarCtrl::GetRect(int, RECT *) const { return FALSE; }
+CSize CControlBar::CalcFixedLayout(BOOL, BOOL) { return {}; }
+CSize CControlBar::CalcDynamicLayout(int, DWORD) { return {}; }
+BOOL CToolBar::Create(CWnd *, DWORD, UINT) { AfxNotImplemented("Tool bars"); }
+BOOL CToolBar::CreateEx(CWnd *, DWORD, DWORD, CRect, UINT) { AfxNotImplemented("Tool bars"); }
+BOOL CToolBar::SetButtons(const UINT *, int) { return FALSE; }
+void CToolBar::SetButtonInfo(int, UINT, UINT, int) {}
+UINT CToolBar::GetButtonStyle(int) const { return 0; }
+void CToolBar::SetButtonStyle(int, UINT) {}
+int CToolBar::CommandToIndex(UINT) const { return -1; }
+void CToolBar::GetItemRect(int, RECT *rect) const { *rect = {}; }
+void CToolBar::SetSizes(SIZE, SIZE) {}
+BOOL CDialogBar::Create(CWnd *, UINT, UINT, UINT) { AfxNotImplemented("Dialog bars"); }
+BOOL CSplitterWnd::CreateStatic(CWnd *, int, int, DWORD, UINT) { AfxNotImplemented("Splitter windows"); }
+BOOL CSplitterWnd::CreateView(int, int, CRuntimeClass *, SIZE, CCreateContext *) { AfxNotImplemented("Splitter windows"); }
+void CSplitterWnd::DeleteView(int, int) {}
+CWnd *CSplitterWnd::GetPane(int, int) const { return nullptr; }
+void CSplitterWnd::SetRowInfo(int, int, int) {}
+void CSplitterWnd::GetRowInfo(int, int &cur, int &min) const { cur = min = 0; }
+void CSplitterWnd::RecalcLayout() {}
+void CSplitterWnd::SetActivePane(int, int, CWnd *) {}
+CPropertySheet::CPropertySheet(LPCTSTR, CWnd *, UINT) {}
+void CPropertySheet::AddPage(CPropertyPage *) {}
+INT_PTR CPropertySheet::DoModal() { AfxNotImplemented("Property sheets"); }
+
+////////////////////////////////////////////////////////////////////////////////
+// Status bar
+
+namespace
+{
+struct Pane : QLabel
+{
+	using QLabel::QLabel;
+	UINT id = 0;
+};
+struct PaneCmdUI : CCmdUI
+{
+	Pane *pane = nullptr;
+	void Enable(BOOL on) override { pane->setEnabled(on); }
+	void SetText(LPCTSTR text) override
+	{
+		if(const QString t = FromWide(text); pane->text() != t)
+			pane->setText(t);
+	}
+};
+}  // namespace
+static QList<Pane *> Panes(const CWnd *bar)
+{
+	QList<Pane *> panes;
+	if(IsWindow(bar->m_hWnd))
+	{
+		for(QObject *child : ToWidget(bar->m_hWnd)->children())
+			if(auto pane = dynamic_cast<Pane *>(child))
+				panes.push_back(pane);
+	}
+	return panes;
+}
+BOOL CStatusBar::Create(CWnd *parent, DWORD style, UINT id)
+{
+	auto window = qobject_cast<QMainWindow *>(ToWidget(parent->m_hWnd));
+	auto host = new ControlHost{window->statusBar(), static_cast<int>(id), style, L"msctls_statusbar32"};
+	host->m_widget->setFont(DialogFont());
+	return SubclassWindow(host->Handle());
+}
+BOOL CStatusBar::SetIndicators(const UINT *ids, int count)
+{
+	auto bar = Control<QStatusBar>(this);
+	for(int i = 0; i < count; i++)
+	{
+		auto pane = new Pane{bar};
+		pane->id = ids[i];
+		pane->setTextFormat(Qt::PlainText);
+		if(i)
+			bar->addPermanentWidget(pane);
+		else
+			bar->addWidget(pane, 1);
+	}
+	return TRUE;
+}
+void CStatusBar::SetPaneInfo(int index, UINT id, UINT style, int width)
+{
+	Pane *pane = Panes(this).value(index);
+	if(!pane)
+		return;
+	pane->id = id;
+	if(!(style & SBPS_STRETCH))
+		pane->setFixedWidth(width + 6);
+}
+int CStatusBar::CommandToIndex(UINT id) const
+{
+	const auto panes = Panes(this);
+	for(int i = 0; i < panes.size(); i++)
+	{
+		if(panes[i]->id == id)
+			return i;
+	}
+	return -1;
+}
+CString CStatusBar::GetPaneText(int index) const { Pane *pane = Panes(this).value(index); return pane ? ToCStr(pane->text()) : CString{}; }
+BOOL CStatusBar::SetPaneText(int index, LPCTSTR text, BOOL)
+{
+	Pane *pane = Panes(this).value(index);
+	if(pane)
+		pane->setText(FromWide(text));
+	return pane != nullptr;
+}
+void CStatusBar::OnUpdateCmdUI(CFrameWnd *frame, BOOL)
+{
+	UINT index = 0;
+	for(Pane *pane : Panes(this))
+	{
+		PaneCmdUI ui;
+		ui.m_nID = pane->id;
+		ui.m_nIndex = index++;
+		ui.m_pOther = this;
+		ui.pane = pane;
+		if(pane->id)
+			frame->OnCmdMsg(pane->id, CN_UPDATE_COMMAND_UI, &ui, nullptr);
+	}
+}
 
 ////////////////////////////////////////////////////////////////////////////////
 // CDialog
 
 CDialog::~CDialog()
 {
-	delete ToWidget(m_hWnd);
+	if(m_hWnd)
+		::DestroyWindow(m_hWnd);
 }
 
-BOOL CDialog::Create()
+BOOL CDialog::Create(UINT id, CWnd *parent)
 {
-	const DialogTemplate *tmpl = FindDialogTemplate(static_cast<int>(m_templateID));
+	const DialogTemplate *tmpl = FindDialogTemplate(static_cast<int>(id));
 	if(!tmpl)
 		return FALSE;
-	auto dialog = new NativeDialog{*tmpl, m_parentWnd ? ToWidget(m_parentWnd->m_hWnd) : nullptr};
-	dialog->m_wnd = this;
-	m_hWnd = ToHandle(dialog);
-	QObject::connect(dialog, &QObject::destroyed, dialog, [this] { m_hWnd = nullptr; });
+	if(!parent)
+		parent = m_pParentWnd ? m_pParentWnd : AfxGetMainWnd();
+	auto dialog = new NativeDialog{*tmpl, IsWindow(parent->GetSafeHwnd()) ? ToWidget(parent->m_hWnd) : nullptr};
+	SubclassWindow((new ControlHost{dialog, 0, tmpl->style, L"#32770"})->Handle());
 	OnInitDialog();
-	return TRUE;
+	if(m_hWnd && (tmpl->style & WS_VISIBLE))
+		dialog->show();
+	return m_hWnd != nullptr;
 }
 
 INT_PTR CDialog::DoModal()
 {
-	if(!Create())
+	if(!Create(m_templateID, m_pParentWnd))
 		return -1;
-	const int result = static_cast<QDialog *>(ToWidget(m_hWnd))->exec();
-	delete ToWidget(m_hWnd);
+	auto dialog = static_cast<QDialog *>(ToWidget(m_hWnd));
+	const int result = dialog->exec();
+	if(m_hWnd)
+		DestroyWindow();
 	return result;
 }
 
 void CDialog::EndDialog(int result)
 {
-	static_cast<QDialog *>(ToWidget(m_hWnd))->done(result);
+	if(IsWindow(m_hWnd))
+		static_cast<QDialog *>(ToWidget(m_hWnd))->done(result);
 }
 
-LRESULT CDialog::DefWindowProc(UINT message, WPARAM wParam, LPARAM lParam)
+BOOL CDialog::OnInitDialog()
 {
-	if(message == WM_COMMAND && (wParam >> 16) == BN_CLICKED)
+	UpdateData(FALSE);
+	return TRUE;
+}
+
+BOOL CDialog::OnCommand(WPARAM wParam, LPARAM lParam)
+{
+	if(CWnd::OnCommand(wParam, lParam))
+		return TRUE;
+	if(HIWORD(wParam) != BN_CLICKED)
+		return FALSE;
+	if(LOWORD(wParam) == IDOK)
+		OnOK();
+	else if(LOWORD(wParam) == IDCANCEL)
+		OnCancel();
+	else
+		return FALSE;
+	return TRUE;
+}
+
+void DDX_Control(CDataExchange *dx, int id, CWnd &ctrl)
+{
+	if(!ctrl.m_hWnd && !ctrl.SubclassDlgItem(static_cast<UINT>(id), dx->m_pDlgWnd))
+		std::fprintf(stderr, "Control %d is missing\n", id);
+}
+void DDX_Check(CDataExchange *dx, int id, int &value)
+{
+	if(dx->m_bSaveAndValidate)
+		value = static_cast<int>(dx->m_pDlgWnd->IsDlgButtonChecked(id));
+	else
+		dx->m_pDlgWnd->CheckDlgButton(id, static_cast<UINT>(value));
+}
+void DDX_Text(CDataExchange *dx, int id, CString &value)
+{
+	if(dx->m_bSaveAndValidate)
+		dx->m_pDlgWnd->GetDlgItemText(id, value);
+	else
+		dx->m_pDlgWnd->SetDlgItemText(id, value);
+}
+
+////////////////////////////////////////////////////////////////////////////////
+// Frames
+
+static QMdiArea *AreaOf(const CWnd *wnd)
+{
+	auto main = dynamic_cast<const CMDIFrameWnd *>(wnd);
+	return main && IsWindow(main->m_hWndMDIClient) ? static_cast<QMdiArea *>(ToWidget(main->m_hWndMDIClient)) : nullptr;
+}
+static QMdiSubWindow *SubWindow(const CWnd *wnd) { return IsWindow(wnd->GetSafeHwnd()) ? qobject_cast<QMdiSubWindow *>(ToWidget(wnd->m_hWnd)->parentWidget()) : nullptr; }
+static ControlHost *HostIn(const QMdiSubWindow *sub) { return sub ? ControlHost::Of(sub->widget()) : nullptr; }
+
+BOOL CFrameWnd::LoadFrame(UINT id, DWORD style, CWnd *parent, CCreateContext *context)
+{
+	const QStringList texts = LoadStringResource(id).split('\n');
+	m_strTitle = ToCStr(texts.value(0));
+	CREATESTRUCT cs{};
+	cs.lpCreateParams = context;
+	cs.lpszName = m_strTitle;
+	cs.style = static_cast<LONG>(style | FWS_ADDTOTITLE);
+	cs.cx = 1024;
+	cs.cy = 720;
+	if(!PreCreateWindow(cs))
+		return FALSE;
+
+	ControlHost *host = nullptr;
+	if(auto main = dynamic_cast<CMDIFrameWnd *>(this))
 	{
-		if((wParam & 0xFFFF) == IDOK)
-			OnOK();
-		else if((wParam & 0xFFFF) == IDCANCEL)
-			OnCancel();
+		auto window = new QMainWindow;
+		window->resize(cs.cx, cs.cy);
+		window->setContextMenuPolicy(Qt::NoContextMenu);
+		auto area = new QMdiArea{window};
+		area->setBackground(QApplication::palette().color(QPalette::Dark));
+		window->setCentralWidget(area);
+		host = new ControlHost{window, 0, static_cast<DWORD>(cs.style), L"MainFrame"};
+		if(HICON icon = ::LoadIcon(nullptr, MAKEINTRESOURCE(id)); icon && icon->image)
+			window->setWindowIcon(QPixmap::fromImage(*static_cast<QImage *>(icon->image.get())));
+		main->m_hWndMDIClient = (new ControlHost{area, 0, WS_CHILD | WS_VISIBLE, L"MDIClient"})->Handle();
+		QObject::connect(area, &QMdiArea::subWindowActivated, host, [previous = QPointer<QMdiSubWindow>{}](QMdiSubWindow *sub) mutable {
+			// Qt also reports this when the user switches to another program
+			if(!sub || sub == previous)
+				return;
+			ControlHost *from = HostIn(previous), *to = HostIn(sub);
+			const HWND fromHandle = from ? from->Handle() : nullptr, toHandle = to ? to->Handle() : nullptr;
+			previous = sub;
+			if(from)
+				from->DispatchEvent(WM_MDIACTIVATE, reinterpret_cast<WPARAM>(fromHandle), reinterpret_cast<LPARAM>(toHandle));
+			if(ControlHost::Of(toHandle))
+				to->DispatchEvent(WM_MDIACTIVATE, reinterpret_cast<WPARAM>(fromHandle), reinterpret_cast<LPARAM>(toHandle));
+		});
+		if(HMENU menu = LoadMenuResource(static_cast<int>(id)))
+		{
+			SubclassWindow(host->Handle());
+			SetMenu(CMenu::FromHandle(menu));
+		}
+	} else
+	{
+		QMdiArea *area = AreaOf(parent ? parent : AfxGetMainWnd());
+		if(!area)
+			return FALSE;
+		auto window = new QWidget;
+		auto layout = new QVBoxLayout{window};
+		layout->setContentsMargins({});
+		layout->setSpacing(0);
+		QMdiSubWindow *sub = area->addSubWindow(window);
+		if(HICON icon = ::LoadIcon(nullptr, MAKEINTRESOURCE(id)); icon && icon->image)
+			sub->setWindowIcon(QPixmap::fromImage(*static_cast<QImage *>(icon->image.get())));
+		sub->resize(area->size() * 3 / 4);
+		host = new ControlHost{window, 0, static_cast<DWORD>(cs.style), L"ChildFrame"};
+		cs.cx = sub->width();
+		cs.cy = sub->height();
+	}
+	if(!m_hWnd)
+		SubclassWindow(host->Handle());
+	const HWND created = m_hWnd;
+	if(host->Dispatch(WM_CREATE, 0, reinterpret_cast<LPARAM>(&cs)) == -1)
+	{
+		::DestroyWindow(created);
+		return FALSE;
+	}
+	return TRUE;
+}
+
+LRESULT CFrameWnd::DefWindowProc(UINT message, WPARAM wParam, LPARAM lParam)
+{
+	switch(message)
+	{
+	case WM_CREATE:
+	{
+		auto cs = reinterpret_cast<LPCREATESTRUCT>(lParam);
+		return OnCreateClient(cs, static_cast<CCreateContext *>(cs->lpCreateParams)) ? 0 : -1;
+	}
+	case WM_CLOSE:
+	{
+		CDocument *doc = GetActiveDocument();
+		if(doc && !doc->CanCloseFrame(this))
+			return 0;
+		CWinApp *app = AfxGetApp();
+		if(app && app->m_pMainWnd == this)
+		{
+			if(!app->SaveAllModified())
+				return 0;
+			app->CloseAllDocuments(FALSE);
+		} else if(doc)
+		{
+			bool others = false;
+			for(POSITION pos = doc->GetFirstViewPosition(); pos;)
+				others |= doc->GetNextView(pos)->GetParentFrame() != this;
+			if(!others)
+			{
+				doc->OnCloseDocument();
+				return 0;
+			}
+			doc->PreCloseFrame(this);
+		}
+		DestroyWindow();
+		if(app && app->m_pMainWnd == this)
+			app->m_pMainWnd = nullptr;
 		return 0;
+	}
+	case WM_MDIACTIVATE:
+	{
+		const bool activate = reinterpret_cast<HWND>(lParam) == m_hWnd;
+		if(CView *view = GetActiveView())
+			view->OnActivateView(activate, view, view);
+		if(CFrameWnd *main = GetParentFrame(); main && activate)
+			main->OnUpdateFrameTitle(TRUE);
+		return 0;
+	}
+	case WM_DESTROY:
+		if(CWinApp *app = AfxGetApp(); app && app->m_pMainWnd == this)
+		{
+			app->m_pMainWnd = nullptr;
+			QCoreApplication::exit();  // quit() would close all windows again
+		}
+		break;
 	}
 	return CWnd::DefWindowProc(message, wParam, lParam);
 }
+
+void CFrameWnd::RecalcLayout(BOOL) {}
+void CFrameWnd::ActivateFrame(int cmdShow)
+{
+	if(QMdiSubWindow *sub = SubWindow(this))
+	{
+		const bool maximized = [&] { auto active = sub->mdiArea()->currentSubWindow(); return active && active != sub && active->isMaximized(); }();
+		if(cmdShow == SW_SHOWMAXIMIZED || (cmdShow == -1 && maximized))
+			sub->showMaximized();
+		else if(cmdShow == -1 && sub->isMinimized())
+			sub->showNormal();
+		else
+			::ShowWindow(m_hWnd, cmdShow == -1 ? SW_SHOW : cmdShow);
+		if(QWidget *content = sub->widget())
+			content->show();
+		sub->mdiArea()->setActiveSubWindow(sub);
+		return;
+	}
+	::ShowWindow(m_hWnd, cmdShow == -1 ? SW_SHOW : cmdShow);
+	SetForegroundWindow();
+}
+CDocument *CFrameWnd::GetActiveDocument() { return m_activeView ? m_activeView->GetDocument() : nullptr; }
+void CFrameWnd::OnUpdateFrameTitle(BOOL addToTitle)
+{
+	CDocument *doc = GetActiveDocument();
+	UpdateFrameTitleForDocument(addToTitle && doc ? doc->GetTitle().GetString() : nullptr);
+}
+void CFrameWnd::UpdateFrameTitleForDocument(LPCTSTR docName)
+{
+	CString title = m_strTitle;
+	if(docName && *docName)
+		title = CString{docName} + L" - " + m_strTitle;
+	if(IsWindow(m_hWnd))
+		ToWidget(m_hWnd)->setWindowTitle(FromWide(title));
+}
+void CFrameWnd::SetActiveView(CView *view, BOOL notify)
+{
+	CView *old = m_activeView;
+	if(view == old)
+		return;
+	m_activeView = nullptr;
+	if(old)
+		old->OnActivateView(FALSE, view, old);
+	if(m_activeView)
+		return;
+	m_activeView = view;
+	if(view && notify)
+		view->OnActivateView(TRUE, view, old);
+}
+CWnd *CFrameWnd::CreateView(CCreateContext *context, UINT id)
+{
+	auto view = static_cast<CWnd *>(context->m_pNewViewClass->CreateObject());
+	if(!view || !view->Create(nullptr, nullptr, WS_CHILD | WS_VISIBLE, {0, 0, 0, 0}, this, id, context))
+		return nullptr;
+	if(QLayout *layout = ToWidget(m_hWnd)->layout())
+		layout->addWidget(ToWidget(view->m_hWnd));
+	return view;
+}
+
+static void ForEachView(HWND hwnd, const std::function<void(CView *)> &func)
+{
+	ControlHost *host = ControlHost::Of(hwnd);
+	if(!host)
+		return;
+	for(ControlHost *child : host->Children())
+	{
+		const HWND handle = child->Handle();
+		if(auto view = dynamic_cast<CView *>(child->m_wnd))
+			func(view);
+		ForEachView(handle, func);
+	}
+}
+void CFrameWnd::InitialUpdateFrame(CDocument *doc, BOOL makeVisible)
+{
+	CView *view = GetActiveView();
+	if(!view)
+	{
+		ForEachView(m_hWnd, [&](CView *v) { if(!view) view = v; });
+		if(view)
+			SetActiveView(view, FALSE);
+	}
+	if(makeVisible)
+	{
+		ForEachView(m_hWnd, [](CView *v) { v->OnInitialUpdate(); });
+		if(view)
+			view->OnActivateFrame(WA_INACTIVE, this);
+		ActivateFrame(-1);
+		if(view)
+			view->OnActivateView(TRUE, view, view);
+	}
+	if(doc)
+		doc->UpdateFrameCounts();
+	OnUpdateFrameTitle(TRUE);
+}
+BOOL CFrameWnd::OnBarCheck(UINT id)
+{
+	const HWND bar = ::GetDlgItem(m_hWnd, static_cast<int>(id));
+	if(!bar)
+		return FALSE;
+	::ShowWindow(bar, ToWidget(bar)->isHidden() ? SW_SHOW : SW_HIDE);
+	return TRUE;
+}
+void CFrameWnd::OnUpdateControlBarMenu(CCmdUI *ui)
+{
+	const HWND bar = ::GetDlgItem(m_hWnd, static_cast<int>(ui->m_nID));
+	ui->Enable(bar != nullptr);
+	ui->SetCheck(bar && !ToWidget(bar)->isHidden());
+}
+BOOL CFrameWnd::OnCmdMsg(UINT id, int code, void *extra, AFX_CMDHANDLERINFO *info)
+{
+	if(CView *view = GetActiveView(); view && view->OnCmdMsg(id, code, extra, info))
+		return TRUE;
+	if(CWnd::OnCmdMsg(id, code, extra, info))
+		return TRUE;
+	CWinApp *app = AfxGetApp();
+	return app && app->OnCmdMsg(id, code, extra, info);
+}
+BEGIN_MESSAGE_MAP(CFrameWnd, CWnd)
+	ON_COMMAND_EX(ID_VIEW_STATUS_BAR, &CFrameWnd::OnBarCheck)
+	ON_UPDATE_COMMAND_UI(ID_VIEW_STATUS_BAR, &CFrameWnd::OnUpdateBarCheck)
+END_MESSAGE_MAP()
+
+CMDIChildWnd *CMDIFrameWnd::MDIGetActive(BOOL *maximized) const
+{
+	QMdiArea *area = AreaOf(this);
+	QMdiSubWindow *sub = area ? area->currentSubWindow() : nullptr;
+	if(maximized)
+		*maximized = sub && sub->isMaximized();
+	ControlHost *host = HostIn(sub);
+	return host ? dynamic_cast<CMDIChildWnd *>(host->m_wnd) : nullptr;
+}
+void CMDIFrameWnd::MDIActivate(CWnd *child) { if(QMdiSubWindow *sub = SubWindow(child)) AreaOf(this)->setActiveSubWindow(sub); }
+void CMDIFrameWnd::MDIMaximize(CWnd *child) { ::ShowWindow(child->m_hWnd, SW_SHOWMAXIMIZED); }
+void CMDIFrameWnd::MDIRestore(CWnd *child) { ::ShowWindow(child->m_hWnd, SW_RESTORE); }
+void CMDIFrameWnd::MDINext() { if(QMdiArea *area = AreaOf(this)) area->activateNextSubWindow(); }
+void CMDIFrameWnd::MDIPrev() { if(QMdiArea *area = AreaOf(this)) area->activatePreviousSubWindow(); }
+void CMDIFrameWnd::OnWindowCascade() { AreaOf(this)->cascadeSubWindows(); }
+void CMDIFrameWnd::OnWindowTile() { AreaOf(this)->tileSubWindows(); }
+void CMDIFrameWnd::OnUpdateWindowMenu(CCmdUI *ui) { ui->Enable(MDIGetActive() != nullptr); }
+BOOL CMDIFrameWnd::OnCmdMsg(UINT id, int code, void *extra, AFX_CMDHANDLERINFO *info)
+{
+	if(CMDIChildWnd *child = MDIGetActive(); child && child->OnCmdMsg(id, code, extra, info))
+		return TRUE;
+	return CFrameWnd::OnCmdMsg(id, code, extra, info);
+}
+BEGIN_MESSAGE_MAP(CMDIFrameWnd, CFrameWnd)
+	ON_COMMAND(ID_WINDOW_CASCADE, &CMDIFrameWnd::OnWindowCascade)
+	ON_COMMAND(ID_WINDOW_TILE_HORZ, &CMDIFrameWnd::OnWindowTile)
+	ON_COMMAND(ID_WINDOW_TILE_VERT, &CMDIFrameWnd::OnWindowTile)
+	ON_UPDATE_COMMAND_UI(ID_WINDOW_CASCADE, &CMDIFrameWnd::OnUpdateWindowMenu)
+	ON_UPDATE_COMMAND_UI(ID_WINDOW_TILE_HORZ, &CMDIFrameWnd::OnUpdateWindowMenu)
+	ON_UPDATE_COMMAND_UI(ID_WINDOW_TILE_VERT, &CMDIFrameWnd::OnUpdateWindowMenu)
+END_MESSAGE_MAP()
+
+CMDIFrameWnd *CMDIChildWnd::GetMDIFrame() { return dynamic_cast<CMDIFrameWnd *>(GetParentFrame()); }
+void CMDIChildWnd::MDIActivate() { if(QMdiSubWindow *sub = SubWindow(this)) sub->mdiArea()->setActiveSubWindow(sub); }
+void CMDIChildWnd::MDIMaximize() { ::ShowWindow(m_hWnd, SW_SHOWMAXIMIZED); }
+void CMDIChildWnd::MDIRestore() { ::ShowWindow(m_hWnd, SW_RESTORE); }
+void CMDIChildWnd::MDIDestroy() { DestroyWindow(); }
+
+////////////////////////////////////////////////////////////////////////////////
+// Documents
+
+CDocument::~CDocument()
+{
+	for(CView *view : m_views)
+		view->m_pDocument = nullptr;
+	if(m_docTemplate)
+		m_docTemplate->RemoveDocument(this);
+}
+void CDocument::SetTitle(LPCTSTR title)
+{
+	m_strTitle = title;
+	UpdateFrameCounts();
+}
+void CDocument::SetPathName(LPCTSTR path, BOOL addToMRU)
+{
+	m_strPathName = path;
+	m_bEmbedded = FALSE;
+	SetTitle(ToCStr(FromWide(path).section('/', -1)));
+	if(addToMRU)
+		AfxGetApp()->AddToRecentFileList(path);
+}
+void CDocument::AddView(CView *view)
+{
+	m_views.push_back(view);
+	view->m_pDocument = this;
+	OnChangedViewList();
+}
+void CDocument::RemoveView(CView *view)
+{
+	std::erase(m_views, view);
+	view->m_pDocument = nullptr;
+	if(m_views.empty() && m_bAutoDelete)
+		OnCloseDocument();
+	else
+		UpdateFrameCounts();
+}
+// Positions are indices that start with 1
+POSITION CDocument::GetFirstViewPosition() const { return m_views.empty() ? nullptr : reinterpret_cast<POSITION>(uintptr_t(1)); }
+CView *CDocument::GetNextView(POSITION &pos) const
+{
+	const auto index = reinterpret_cast<uintptr_t>(pos);
+	pos = index < m_views.size() ? reinterpret_cast<POSITION>(index + 1) : nullptr;
+	return m_views[index - 1];
+}
+void CDocument::UpdateAllViews(CView *sender, LPARAM hint, CObject *object)
+{
+	const auto views = m_views;
+	for(CView *view : views)
+	{
+		if(view != sender)
+			view->OnUpdate(sender, hint, object);
+	}
+}
+static std::vector<CFrameWnd *> FramesOf(const std::vector<CView *> &views)
+{
+	std::vector<CFrameWnd *> frames;
+	for(CView *view : views)
+	{
+		CFrameWnd *frame = view->GetParentFrame();
+		if(frame && std::find(frames.begin(), frames.end(), frame) == frames.end())
+			frames.push_back(frame);
+	}
+	return frames;
+}
+void CDocument::UpdateFrameCounts()
+{
+	const auto frames = FramesOf(m_views);
+	for(size_t i = 0; i < frames.size(); i++)
+	{
+		frames[i]->m_nWindow = frames.size() > 1 ? static_cast<int>(i + 1) : 0;
+		frames[i]->OnUpdateFrameTitle(TRUE);
+	}
+}
+void CDocument::SendInitialUpdate()
+{
+	const auto views = m_views;
+	for(CView *view : views)
+		view->OnInitialUpdate();
+}
+void CDocument::OnCloseDocument()
+{
+	const BOOL autoDelete = std::exchange(m_bAutoDelete, FALSE);
+	for(CFrameWnd *frame : FramesOf(m_views))
+	{
+		PreCloseFrame(frame);
+		frame->DestroyWindow();
+	}
+	m_bAutoDelete = autoDelete;
+	DeleteContents();
+	if(m_bAutoDelete)
+		delete this;
+}
+BOOL CDocument::CanCloseFrame(CFrameWnd *) { return FramesOf(m_views).size() > 1 || SaveModified(); }
+BOOL CDocument::SaveModified()
+{
+	if(!IsModified())
+		return TRUE;
+	const CString text = L"Save changes to " + (m_strTitle.IsEmpty() ? CString{L"Untitled"} : m_strTitle) + L"?";
+	switch(AfxMessageBox(text, MB_YESNOCANCEL | MB_ICONWARNING))
+	{
+	case IDYES: return DoFileSave();
+	case IDNO: return TRUE;
+	default: return FALSE;
+	}
+}
+BOOL CDocument::DoFileSave() { return DoSave(m_strPathName.IsEmpty() ? nullptr : m_strPathName.GetString()); }
+void CDocument::OnFileClose()
+{
+	if(SaveModified())
+		OnCloseDocument();
+}
+BEGIN_MESSAGE_MAP(CDocument, CCmdTarget)
+	ON_COMMAND(ID_FILE_CLOSE, &CDocument::OnFileClose)
+	ON_COMMAND(ID_FILE_SAVE, &CDocument::OnFileSave)
+	ON_COMMAND(ID_FILE_SAVE_AS, &CDocument::OnFileSaveAs)
+END_MESSAGE_MAP()
+
+CDocument *CDocTemplate::CreateNewDocument()
+{
+	auto doc = static_cast<CDocument *>(m_pDocClass->CreateObject());
+	AddDocument(doc);
+	return doc;
+}
+CFrameWnd *CDocTemplate::CreateNewFrame(CDocument *doc, CFrameWnd *other)
+{
+	CCreateContext context;
+	context.m_pCurrentFrame = other;
+	context.m_pCurrentDoc = doc;
+	context.m_pNewViewClass = m_pViewClass;
+	context.m_pNewDocTemplate = this;
+	auto frame = static_cast<CFrameWnd *>(m_pFrameClass->CreateObject());
+	return frame->LoadFrame(m_nIDResource, WS_OVERLAPPEDWINDOW | FWS_ADDTOTITLE, nullptr, &context) ? frame : nullptr;
+}
+void CDocTemplate::InitialUpdateFrame(CFrameWnd *frame, CDocument *doc, BOOL makeVisible) { frame->InitialUpdateFrame(doc, makeVisible); }
+
+CDocument *CMultiDocTemplate::OpenDocumentFile(LPCTSTR path, BOOL addToMRU, BOOL makeVisible)
+{
+	CDocument *doc = CreateNewDocument();
+	const BOOL autoDelete = std::exchange(doc->m_bAutoDelete, FALSE);
+	CFrameWnd *frame = CreateNewFrame(doc, nullptr);
+	doc->m_bAutoDelete = autoDelete;
+	if(!frame)
+	{
+		delete doc;
+		return nullptr;
+	}
+	bool ok = false;
+	if(!path)
+	{
+		SetDefaultTitle(doc);
+		if(!makeVisible)
+			doc->m_bEmbedded = TRUE;
+		ok = doc->OnNewDocument();
+		m_nUntitledCount++;
+	} else
+	{
+		CWaitCursor wait;
+		ok = doc->OnOpenDocument(path);
+		if(ok)
+			doc->SetPathName(path, addToMRU);
+	}
+	if(!ok)
+	{
+		frame->DestroyWindow();  // Also deletes the document
+		return nullptr;
+	}
+	InitialUpdateFrame(frame, doc, makeVisible);
+	return doc;
+}
+
+CDocument *CDocManager::OpenDocumentFile(LPCTSTR path, BOOL addToMRU)
+{
+	for(CDocTemplate *t : m_templates)
+	{
+		for(CDocument *doc : t->Documents())
+		{
+			if(doc->GetPathName() != path)
+				continue;
+			if(POSITION pos = doc->GetFirstViewPosition())
+				doc->GetNextView(pos)->GetParentFrame()->ActivateFrame();
+			return doc;
+		}
+	}
+	return m_templates.empty() ? nullptr : m_templates.front()->OpenDocumentFile(path, addToMRU, TRUE);
+}
+POSITION CDocManager::GetFirstDocTemplatePosition() const { return m_templates.empty() ? nullptr : reinterpret_cast<POSITION>(uintptr_t(1)); }
+CDocTemplate *CDocManager::GetNextDocTemplate(POSITION &pos) const
+{
+	const auto index = reinterpret_cast<uintptr_t>(pos);
+	pos = index < m_templates.size() ? reinterpret_cast<POSITION>(index + 1) : nullptr;
+	return m_templates[index - 1];
+}
+
+////////////////////////////////////////////////////////////////////////////////
+// Views
+
+CView::~CView()
+{
+	if(m_pDocument)
+		m_pDocument->RemoveView(this);
+}
+BOOL CView::OnCmdMsg(UINT id, int code, void *extra, AFX_CMDHANDLERINFO *info)
+{
+	return CWnd::OnCmdMsg(id, code, extra, info) || (m_pDocument && m_pDocument->OnCmdMsg(id, code, extra, info));
+}
+LRESULT CView::DefWindowProc(UINT message, WPARAM wParam, LPARAM lParam)
+{
+	switch(message)
+	{
+	case WM_CREATE:
+		if(auto context = static_cast<CCreateContext *>(reinterpret_cast<LPCREATESTRUCT>(lParam)->lpCreateParams); context && context->m_pCurrentDoc)
+			context->m_pCurrentDoc->AddView(this);
+		return 0;
+	case WM_DESTROY:
+		if(CFrameWnd *frame = GetParentFrame(); frame && frame->GetActiveView() == this)
+			frame->SetActiveView(nullptr);
+		break;
+	case WM_PAINT:
+	{
+		CPaintDC dc{this};
+		OnPrepareDC(&dc);
+		OnDraw(&dc);
+		return 0;
+	}
+	}
+	return CWnd::DefWindowProc(message, wParam, lParam);
+}
+
+void CScrollView::SetScrollSizes(int mapMode, SIZE total, const SIZE &page, const SIZE &line)
+{
+	const auto part = [](int value, int whole) { return value ? value : std::max(1, whole / 10); };
+	m_nMapMode = mapMode;
+	m_totalLog = m_totalDev = total;
+	m_pageDev = {part(page.cx, total.cx), part(page.cy, total.cy)};
+	m_lineDev = {part(line.cx, m_pageDev.cx), part(line.cy, m_pageDev.cy)};
+	if(m_hWnd)
+		UpdateBars();
+}
+void CScrollView::GetDeviceScrollSizes(int &mapMode, SIZE &total, SIZE &page, SIZE &line) const { mapMode = m_nMapMode; total = m_totalDev; page = m_pageDev; line = m_lineDev; }
+CPoint CScrollView::GetScrollPosition() const { return {GetScrollPos(SB_HORZ), GetScrollPos(SB_VERT)}; }
+void CScrollView::ScrollToPosition(POINT pt) { const CPoint now = GetScrollPosition(); OnScrollBy({pt.x - now.x, pt.y - now.y}); }
+void CScrollView::UpdateBars()
+{
+	MfcWidget *widget = ScrollWidget(m_hWnd);
+	if(m_bInsideUpdate || !widget)
+		return;
+	m_bInsideUpdate = TRUE;
+	// Each bar takes space that the other one may need
+	const int barSize = GetSystemMetrics(SM_CXVSCROLL);
+	const QSize full = widget->contentsRect().size();
+	bool horizontal = m_totalDev.cx > full.width(), vertical = m_totalDev.cy > full.height();
+	horizontal = horizontal || (vertical && m_totalDev.cx > full.width() - barSize);
+	vertical = vertical || (horizontal && m_totalDev.cy > full.height() - barSize);
+	const CSize client{full.width() - (vertical ? barSize : 0), full.height() - (horizontal ? barSize : 0)};
+	const CPoint now = GetScrollPosition(), limit{horizontal ? std::max(m_totalDev.cx - client.cx, 0) : 0, vertical ? std::max(m_totalDev.cy - client.cy, 0) : 0};
+	const CPoint pos{std::min(now.x, limit.x), std::min(now.y, limit.y)};
+	if(pos != now)
+		OnScrollBy({pos.x - now.x, pos.y - now.y});
+	SCROLLINFO info{sizeof(SCROLLINFO), SIF_RANGE | SIF_PAGE, 0, horizontal ? m_totalDev.cx - 1 : 0, static_cast<UINT>(std::max(client.cx, 1)), 0, 0};
+	SetScrollInfo(SB_HORZ, &info);
+	info.nMax = vertical ? m_totalDev.cy - 1 : 0;
+	info.nPage = static_cast<UINT>(std::max(client.cy, 1));
+	SetScrollInfo(SB_VERT, &info);
+	m_bInsideUpdate = FALSE;
+}
+BOOL CScrollView::OnScroll(UINT code, UINT pos, BOOL doScroll)
+{
+	const auto target = [&](int bar, UINT c, int page, int line) {
+		const int now = GetScrollPos(bar);
+		switch(c)
+		{
+		case SB_TOP: return 0;
+		case SB_BOTTOM: return GetScrollLimit(bar);
+		case SB_LINEUP: return now - line;
+		case SB_LINEDOWN: return now + line;
+		case SB_PAGEUP: return now - page;
+		case SB_PAGEDOWN: return now + page;
+		case SB_THUMBTRACK: return static_cast<int>(pos);
+		default: return now;
+		}
+	};
+	const CPoint now = GetScrollPosition();
+	const CSize distance{target(SB_HORZ, LOBYTE(code), m_pageDev.cx, m_lineDev.cx) - now.x, target(SB_VERT, HIBYTE(code), m_pageDev.cy, m_lineDev.cy) - now.y};
+	const BOOL result = OnScrollBy(distance, doScroll);
+	if(result && doScroll)
+		UpdateWindow();
+	return result;
+}
+BOOL CScrollView::OnScrollBy(CSize scroll, BOOL doScroll)
+{
+	const CPoint now = GetScrollPosition();
+	const CPoint pos{std::clamp(now.x + scroll.cx, 0, GetScrollLimit(SB_HORZ)), std::clamp(now.y + scroll.cy, 0, GetScrollLimit(SB_VERT))};
+	if(pos == now)
+		return FALSE;
+	if(doScroll)
+	{
+		ScrollWindow(now.x - pos.x, now.y - pos.y);
+		CWnd::SetScrollPos(SB_HORZ, pos.x);
+		CWnd::SetScrollPos(SB_VERT, pos.y);
+	}
+	return TRUE;
+}
+BOOL CScrollView::DoMouseWheel(UINT flags, short delta, CPoint)
+{
+	if(flags & (MK_SHIFT | MK_CONTROL))
+		return FALSE;
+	UINT lines = 3;
+	SystemParametersInfo(SPI_GETWHEELSCROLLLINES, 0, &lines, 0);
+	const bool vertical = (GetStyle() & WS_VSCROLL) != 0;
+	const int line = vertical ? m_lineDev.cy : m_lineDev.cx;
+	const int distance = -MulDiv(delta, static_cast<int>(lines) * line, WHEEL_DELTA);
+	const BOOL result = OnScrollBy(vertical ? CSize{0, distance} : CSize{distance, 0});
+	if(result)
+		UpdateWindow();
+	return result;
+}
+LRESULT CScrollView::DefWindowProc(UINT message, WPARAM wParam, LPARAM lParam)
+{
+	switch(message)
+	{
+	case WM_SIZE: UpdateBars(); return 0;
+	case WM_HSCROLL: OnScroll(MAKEWORD(LOWORD(wParam), 0xFF), HIWORD(wParam)); return 0;
+	case WM_VSCROLL: OnScroll(MAKEWORD(0xFF, LOWORD(wParam)), HIWORD(wParam)); return 0;
+	case WM_MOUSEWHEEL: return DoMouseWheel(LOWORD(wParam), static_cast<short>(HIWORD(wParam)), CPoint{lParam});
+	}
+	return CView::DefWindowProc(message, wParam, lParam);
+}
+
+////////////////////////////////////////////////////////////////////////////////
+// Application
+
+static CWinApp *g_app = nullptr;
+CWinApp::CWinApp() { g_app = this; }
+CWinApp *AfxGetApp() { return g_app; }
+CWnd *AfxGetMainWnd() { return g_app ? g_app->m_pMainWnd : nullptr; }
+HINSTANCE AfxGetInstanceHandle() { return nullptr; }
+HINSTANCE AfxGetResourceHandle() { return nullptr; }
+BOOL AfxOleInit() { return TRUE; }
+BOOL AfxInitRichEdit2() { return TRUE; }
+LPCTSTR AfxRegisterWndClass(UINT, HCURSOR, HBRUSH, HICON) { return L"AfxWnd"; }
+int AfxMessageBox(LPCTSTR text, UINT type, UINT) { return g_app->DoMessageBox(text, type, 0); }
+int CWinApp::DoMessageBox(LPCTSTR text, UINT type, UINT) { return ::MessageBox(m_pMainWnd->GetSafeHwnd(), text, L"OpenMPT", type); }
+
+int CWinThread::Run()
+{
+	QTimer idle;
+	QObject::connect(&idle, &QTimer::timeout, &idle, [this] {
+		FromQt([this] {
+			for(LONG count = 0; count < 4 && OnIdle(count); count++) {}
+			auto frame = dynamic_cast<CFrameWnd *>(m_pMainWnd);
+			ControlHost *host = frame ? ControlHost::Of(frame->m_hWnd) : nullptr;
+			if(!host)
+				return;
+			for(ControlHost *child : host->Children())
+			{
+				if(auto bar = dynamic_cast<CControlBar *>(child->m_wnd))
+					bar->OnUpdateCmdUI(frame, TRUE);
+			}
+		});
+	});
+	idle.start(20);
+	if(m_pMainWnd)
+		QApplication::exec();
+	return ExitInstance();
+}
+
+void CWinApp::ParseCommandLine(CCommandLineInfo &info)
+{
+	const QStringList args = QApplication::arguments();
+	for(qsizetype i = 1; i < args.size(); i++)
+	{
+		const bool flag = args[i].startsWith('-');  // Not / because that starts a path
+		info.ParseParam(args[i].mid(flag ? 1 : 0).toStdWString().c_str(), flag, i + 1 == args.size());
+	}
+}
+BOOL CWinApp::ProcessShellCommand(CCommandLineInfo &info)
+{
+	return info.m_nShellCommand != CCommandLineInfo::FileOpen || OpenDocumentFile(info.m_strFileName) != nullptr;
+}
+BOOL CWinApp::SaveAllModified()
+{
+	for(POSITION pos = m_pDocManager ? GetFirstDocTemplatePosition() : nullptr; pos;)
+	{
+		const auto docs = GetNextDocTemplate(pos)->Documents();
+		for(CDocument *doc : docs)
+		{
+			if(!doc->SaveModified())
+				return FALSE;
+		}
+	}
+	return TRUE;
+}
+void CWinApp::CloseAllDocuments(BOOL)
+{
+	for(POSITION pos = m_pDocManager ? GetFirstDocTemplatePosition() : nullptr; pos;)
+	{
+		const auto docs = GetNextDocTemplate(pos)->Documents();
+		for(CDocument *doc : docs)
+			doc->OnCloseDocument();
+	}
+}
+HICON CWinApp::LoadIcon(UINT id) const { return ::LoadIcon(nullptr, MAKEINTRESOURCE(id)); }
+HCURSOR CWinApp::LoadCursor(UINT id) const { return ::LoadCursor(nullptr, MAKEINTRESOURCE(id)); }
+void CWinApp::OnAppExit() { if(m_pMainWnd) m_pMainWnd->SendMessage(WM_CLOSE); }
+BEGIN_MESSAGE_MAP(CWinApp, CCmdTarget)
+	ON_COMMAND(ID_APP_EXIT, &CWinApp::OnAppExit)
+END_MESSAGE_MAP()

@@ -1,38 +1,117 @@
-// Qt side of the MFC layer. Not visible to the original OpenMPT sources.
+// Qt side of the Win32 / MFC layer. Not visible to the original OpenMPT sources.
 #pragma once
 
 #include "DialogTemplate.h"
 #include "afxwin.h"
 
+#include <QAbstractScrollArea>
 #include <QDialog>
+#include <QFont>
+#include <QImage>
 #include <QObject>
+#include <QRegion>
+#include <QTimer>
 
+#include <functional>
+#include <map>
+
+class QKeyEvent;
 class QLineEdit;
+class QMenu;
+class QMenuBar;
+class QMouseEvent;
 
-// Attached to every native control: remembers its Win32 identity and turns Qt
-// events into the window messages that the original code expects.
+// Thrown by everything that has not been ported yet. Caught where Qt calls into the original code.
+struct NotPorted { std::string what; };
+
+// Runs a piece of original code from a Qt event. Exceptions must not travel through Qt.
+void FromQt(const std::function<void()> &code);
+
+inline QWidget *ToWidget(HWND hwnd) { return reinterpret_cast<QWidget *>(hwnd); }
+inline HWND ToHandle(const QWidget *widget) { return reinterpret_cast<HWND>(const_cast<QWidget *>(widget)); }
+int CopyOut(const std::wstring &str, TCHAR *buffer, int size);
+
+// Attached to every native window and control: remembers its Win32 identity and turns
+// Qt events into the window messages that the original code expects.
 class ControlHost : public QObject
 {
 public:
-	ControlHost(QWidget *widget, int id, DWORD style);
+	ControlHost(QWidget *widget, int id, DWORD style, std::wstring className = {});
+	~ControlHost() override;
 
 	static ControlHost *Of(const QWidget *widget);
-	static ControlHost *Find(const QWidget *dialog, int id);
+	static ControlHost *Of(HWND hwnd) { return Of(ToWidget(hwnd)); }
+	static ControlHost *Find(const QWidget *parent, int id);
+	static ControlHost *Nearest(QWidget *widget);  // The widget itself or the closest parent in the same window
 
-	LRESULT Dispatch(UINT message, WPARAM wParam, LPARAM lParam);    // To the attached CWnd, if any
-	LRESULT DefaultProc(UINT message, WPARAM wParam, LPARAM lParam);  // What the Windows control does by itself
+	LRESULT Dispatch(UINT message, WPARAM wParam = 0, LPARAM lParam = 0);    // To the attached CWnd, if any
+	LRESULT DefaultProc(UINT message, WPARAM wParam, LPARAM lParam);         // What the Windows control does by itself
+	void DispatchEvent(UINT message, WPARAM wParam = 0, LPARAM lParam = 0);  // From a Qt event
+	bool PreTranslate(UINT message, WPARAM wParam, LPARAM lParam);           // Offers a message to this window and its parents
 	void NotifyParent(UINT code);
 	void SetText(const QString &text);
 	QString Text() const;
+	CWnd *Wnd();  // The attached CWnd, or a temporary one
+	HWND Handle() const { return ToHandle(m_widget); }
+	std::vector<ControlHost *> Children() const;
+	void Detach();  // The window is about to disappear
 
 	QWidget *const m_widget;
 	QLineEdit *const m_edit;
 	const int m_id;
-	const DWORD m_style;
+	DWORD m_style, m_exStyle = 0;
+	const std::wstring m_className;
 	CWnd *m_wnd = nullptr;
+	HMENU m_menu = nullptr;
+	HFONT m_font = nullptr;
+	bool m_acceptFiles = false, m_trackLeave = false;
+	LONG_PTR m_userData = 0;
+	std::map<UINT_PTR, QTimer *> m_timers;
 
 protected:
 	bool eventFilter(QObject *object, QEvent *event) override;
+
+private:
+	std::unique_ptr<CWnd> m_temporary;
+};
+
+// A window that is drawn by the original code. Like on Windows, drawing is possible at any time and not only
+// while handling WM_PAINT, so everything goes to a picture that is copied to the screen when Qt asks for it.
+class MfcWidget : public QAbstractScrollArea
+{
+public:
+	explicit MfcWidget(QWidget *parent);
+
+	void InvalidateArea(const QRect &rect);
+	void PaintNow();
+	void UpdateSize();
+	void Changed(const QRect &rect);  // Something was drawn to the picture
+	void ScrollArea(int dx, int dy, const QRect &rect);
+
+	QImage m_picture;
+	QRegion m_update;  // Has to be drawn by WM_PAINT
+	bool m_erase = false;
+
+protected:
+	bool viewportEvent(QEvent *event) override;
+	void paintEvent(QPaintEvent *event) override;
+	void scrollContentsBy(int, int) override {}
+	bool focusNextPrevChild(bool) override { return false; }
+	void wheelEvent(QWheelEvent *) override {}
+
+private:
+	void MouseMessage(UINT message, QMouseEvent *event, WPARAM extra = 0);
+	bool m_inPaintEvent = false;
+};
+
+// Two buttons that change the number in the preceding control
+class SpinWidget : public QWidget
+{
+public:
+	explicit SpinWidget(QWidget *parent);
+	void SetPos(int pos);
+	int m_min = 0, m_max = 100, m_pos = 0;
+	QWidget *m_buddy = nullptr;
 };
 
 class NativeDialog : public QDialog
@@ -40,8 +119,53 @@ class NativeDialog : public QDialog
 public:
 	NativeDialog(const DialogTemplate &tmpl, QWidget *parent);
 	void reject() override;
-
-	CWnd *m_wnd = nullptr;
 };
+ControlHost *CreateNativeControl(const DialogControl &control, QWidget *parent);  // Position and size are left to the caller
+QFont DialogFont();
 
+struct DeviceContext
+{
+	struct State
+	{
+		HPEN pen; HBRUSH brush; HFONT font; HBITMAP bitmap;
+		COLORREF text = 0, background = 0xFFFFFF, dcPen = 0, dcBrush = 0xFFFFFF;
+		int backgroundMode = OPAQUE;
+		UINT align = 0;
+		POINT pos{};
+		bool clipped = false;
+		QRegion clip;
+	};
+	State s;
+	std::unique_ptr<CDC> wrapper;
+	std::vector<State> saved;
+	QImage *target = nullptr;
+	MfcWidget *widget = nullptr;
+	QRect changed;
+
+	DeviceContext();
+	QRegion Clip() const;
+	QRect Bounds() const { return target ? target->rect() : QRect{}; }
+	void Changed(const QRect &rect) { if(widget) changed |= rect; }
+};
+QFont ToQFont(HFONT font);
+QImage *ToImage(HBITMAP bitmap);
+
+// Menus are kept as plain data and shown with Qt
+struct HMENU__
+{
+	struct Item { UINT flags = 0, id = 0; HMENU popup = nullptr; std::wstring text; };
+	std::vector<Item> items;
+	std::vector<QMenuBar *> bars;
+	std::unique_ptr<CMenu> wrapper;
+	int Find(UINT id, UINT flags, HMENU *owner = nullptr);
+	void Changed();
+};
+HMENU LoadMenuResource(int id);
+void FillMenuBar(QMenuBar *bar, HMENU menu, HWND frame);
+QString LoadStringResource(UINT id);
+
+struct HDROP__ { std::vector<std::wstring> files; };
+
+void InstallKeyboard();
+void SetCursorWindow(HWND hwnd);  // SetCursor applies to the window below the mouse
 void ApplyWindowsLook(bool dark);

@@ -1,125 +1,330 @@
-// The part of the Win32 / MFC programming interface that OpenMPT's own user
-// interface code needs, implemented natively on top of Qt (see mfcqt.cpp).
-//
-// This is written from the public API documentation. It only grows by what the
-// original mptrack/ source files require in order to compile unmodified.
+// The part of the MFC class library that OpenMPT's own user interface code
+// needs, implemented natively on top of Qt. See win32.h.
 #pragma once
 
-#include <cstddef>
-#include <cstdint>
-#include <cstdlib>
-#include <cwchar>
+#include "win32.h"
+
+#include <algorithm>
+#include <map>
+#include <memory>
 #include <string>
-#include <vector>
+#include <string_view>
+#include <type_traits>
+#include <utility>
 
-#ifndef _UNICODE
-#define _UNICODE
+#define _MFC_VER 0x0E00
+#define _CSTRING_DISABLE_NARROW_WIDE_CONVERSION
+
+[[noreturn]] void AfxNotImplemented(const char *what);
+void AfxAssertFailed(const char *expr, const char *file, int line);
+#ifdef _DEBUG
+#define ASSERT(f) ((f) ? (void)0 : AfxAssertFailed(#f, __FILE__, __LINE__))
+#define VERIFY(f) ASSERT(f)
+#else
+#define ASSERT(f) ((void)0)
+#define VERIFY(f) ((void)(f))
 #endif
+#define ASSERT_VALID(p) ((void)0)
+#define TRACE(...) ((void)0)
 
 ////////////////////////////////////////////////////////////////////////////////
-// Win32 types and constants
+// Strings
 
-using BOOL = int;
-using UINT = unsigned int;
-using DWORD = uint32_t;
-using LONG = int32_t;
-using LCID = uint32_t;
-using HRESULT = int32_t;
-using INT_PTR = intptr_t;
-using UINT_PTR = uintptr_t;
-using WPARAM = uintptr_t;
-using LPARAM = intptr_t;
-using LRESULT = intptr_t;
-using TCHAR = wchar_t;
-using LPCTSTR = const wchar_t *;
-using BSTR = wchar_t *;
-using HANDLE = void *;
-using HGLOBAL = void *;
-using HWND = struct HWND__ *;
-
-#ifndef TRUE
-#define TRUE 1
-#define FALSE 0
-#endif
-#define _T(x) L##x
-#define afx_msg
-
-struct POINT { LONG x, y; };
-struct RECT { LONG left, top, right, bottom; };
-struct CPoint : POINT { CPoint(LONG px = 0, LONG py = 0) : POINT{px, py} {} };
-struct MSG { HWND hwnd; UINT message; WPARAM wParam; LPARAM lParam; DWORD time; POINT pt; };
-struct NMHDR { HWND hwndFrom; UINT_PTR idFrom; UINT code; };
-struct TOOLINFO { UINT cbSize, uFlags; HWND hwnd; UINT_PTR uId; RECT rect; };
-struct VARIANT { LONG lVal; };
-
-inline constexpr HRESULT S_OK = 0;
-inline constexpr HRESULT S_FALSE = 1;
-inline constexpr LONG CHILDID_SELF = 0;
-
-inline constexpr UINT WM_CHAR = 0x0102;
-inline constexpr UINT WM_COMMAND = 0x0111;
-inline constexpr UINT WM_PASTE = 0x0302;
-inline constexpr UINT BN_CLICKED = 0;
-inline constexpr UINT EN_CHANGE = 0x0300;
-inline constexpr UINT EN_UPDATE = 0x0400;
-
-inline constexpr DWORD ES_NUMBER = 0x2000;
-
-inline constexpr int IDOK = 1;
-inline constexpr int IDCANCEL = 2;
-
-inline constexpr LCID LOCALE_USER_DEFAULT = 0x0400;
-inline constexpr UINT LOCALE_SDECIMAL = 0x0E;
-inline constexpr UINT LOCALE_SNEGATIVESIGN = 0x51;
-int GetLocaleInfo(LCID locale, UINT type, TCHAR *buffer, int size);
-
-inline constexpr UINT CF_UNICODETEXT = 13;
-BOOL IsClipboardFormatAvailable(UINT format);
-BOOL OpenClipboard(HWND hwnd);
-BOOL CloseClipboard();
-HANDLE GetClipboardData(UINT format);
-void *GlobalLock(HGLOBAL mem);
-BOOL GlobalUnlock(HGLOBAL mem);
-
-////////////////////////////////////////////////////////////////////////////////
-// Microsoft C runtime
-
-#define _CVTBUFSIZE (309 + 40)
-double _tcstod(const TCHAR *str, TCHAR **end);  // Always uses '.', independent of the locale
-int _ecvt_s(char *buffer, size_t size, double value, int count, int *dec, int *sign);
-int _fcvt_s(char *buffer, size_t size, double value, int count, int *dec, int *sign);
-template <size_t N>
-int _ecvt_s(char (&buffer)[N], double value, int count, int *dec, int *sign) { return _ecvt_s(buffer, N, value, count, dec, sign); }
-template <size_t N>
-int _fcvt_s(char (&buffer)[N], double value, int count, int *dec, int *sign) { return _fcvt_s(buffer, N, value, count, dec, sign); }
-
-////////////////////////////////////////////////////////////////////////////////
-// MFC
-
-class CString
+template <typename char_t>
+class CStringT
 {
 public:
-	CString() = default;
-	CString(const TCHAR *s) : m_str{s ? s : L""} {}
+	using XCHAR = char_t;
+	using PCXSTR = const char_t *;
+	using PXSTR = char_t *;
+
+	CStringT() = default;
+	CStringT(std::nullptr_t) {}
+	CStringT(const char_t *s) { if(s) m_str = s; }
+	CStringT(const char_t *s, int length) : m_str(s, static_cast<size_t>(length)) {}
+	CStringT(char_t c, int repeat = 1) : m_str(static_cast<size_t>(repeat), c) {}
+	CStringT &operator=(const char_t *s) { m_str = s ? std::basic_string<char_t>{s} : std::basic_string<char_t>{}; return *this; }
+
 	bool IsEmpty() const { return m_str.empty(); }
+	void Empty() { m_str.clear(); }
 	int GetLength() const { return static_cast<int>(m_str.size()); }
-	const TCHAR *GetString() const { return m_str.c_str(); }
-	operator const TCHAR *() const { return m_str.c_str(); }
-	BSTR AllocSysString() const { return ::wcsdup(m_str.c_str()); }
-	friend CString operator+(const CString &a, const CString &b) { return CString{(a.m_str + b.m_str).c_str()}; }
+	const char_t *GetString() const { return m_str.c_str(); }
+	operator const char_t *() const { return m_str.c_str(); }
+	char_t GetAt(int i) const { return m_str[static_cast<size_t>(i)]; }
+	char_t operator[](int i) const { return m_str[static_cast<size_t>(i)]; }
+	void SetAt(int i, char_t c) { m_str[static_cast<size_t>(i)] = c; }
+
+	void Append(const char_t *s) { m_str += s; }
+	void Append(const char_t *s, int length) { m_str.append(s, static_cast<size_t>(length)); }
+	void AppendChar(char_t c) { m_str += c; }
+	void Preallocate(int size) { m_str.reserve(static_cast<size_t>(size)); }
+	CStringT &operator+=(const CStringT &s) { m_str += s.m_str; return *this; }
+	CStringT &operator+=(const char_t *s) { m_str += s; return *this; }
+	CStringT &operator+=(char_t c) { m_str += c; return *this; }
+	friend CStringT operator+(CStringT a, const CStringT &b) { a += b; return a; }
+	friend CStringT operator+(CStringT a, const char_t *b) { a += b; return a; }
+	friend CStringT operator+(const char_t *a, const CStringT &b) { return CStringT{a} + b; }
+	friend CStringT operator+(CStringT a, char_t b) { a += b; return a; }
+	friend CStringT operator+(char_t a, const CStringT &b) { return CStringT(a) + b; }
+	friend bool operator==(const CStringT &a, const CStringT &b) { return a.m_str == b.m_str; }
+	friend bool operator==(const CStringT &a, const char_t *b) { return a.m_str == b; }
+	friend bool operator!=(const CStringT &a, const CStringT &b) { return a.m_str != b.m_str; }
+	friend bool operator!=(const CStringT &a, const char_t *b) { return a.m_str != b; }
+	friend bool operator<(const CStringT &a, const CStringT &b) { return a.m_str < b.m_str; }
+
+	CStringT Left(int n) const { return FromStd(m_str.substr(0, Clamp(n))); }
+	CStringT Right(int n) const { return FromStd(m_str.substr(m_str.size() - Clamp(n))); }
+	CStringT Mid(int first) const { return FromStd(m_str.substr(Clamp(first))); }
+	CStringT Mid(int first, int n) const { return FromStd(m_str.substr(Clamp(first), static_cast<size_t>(std::max(n, 0)))); }
+	void Truncate(int n) { m_str.resize(Clamp(n)); }
+	int Delete(int first, int n = 1) { if(first < GetLength()) m_str.erase(static_cast<size_t>(first), static_cast<size_t>(n)); return GetLength(); }
+	int Insert(int pos, const char_t *s) { m_str.insert(Clamp(pos), s); return GetLength(); }
+	int Insert(int pos, char_t c) { m_str.insert(Clamp(pos), 1, c); return GetLength(); }
+
+	int Find(char_t c, int start = 0) const { return Index(m_str.find(c, static_cast<size_t>(start))); }
+	int Find(const char_t *s, int start = 0) const { return Index(m_str.find(s, static_cast<size_t>(start))); }
+	int ReverseFind(char_t c) const { return Index(m_str.rfind(c)); }
+	int FindOneOf(const char_t *s) const { return Index(m_str.find_first_of(s)); }
+	int Replace(char_t from, char_t to) { int n = 0; for(auto &c : m_str) if(c == from) { c = to; n++; } return n; }
+	int Replace(const char_t *from, const char_t *to)
+	{
+		const std::basic_string<char_t> f{from}, t{to ? to : std::basic_string<char_t>{}.c_str()};
+		int n = 0;
+		if(!f.empty())
+			for(size_t pos = 0; (pos = m_str.find(f, pos)) != m_str.npos; pos += t.size(), n++)
+				m_str.replace(pos, f.size(), t);
+		return n;
+	}
+	int Remove(char_t c) { return static_cast<int>(std::erase(m_str, c)); }
+	int Compare(const char_t *s) const { return m_str.compare(s); }
+	int CompareNoCase(const char_t *s) const { CStringT a{*this}, b{s}; return a.MakeLower().m_str.compare(b.MakeLower().m_str); }
+	CStringT &MakeLower();
+	CStringT &MakeUpper();
+	CStringT &Trim() { TrimRight(); return TrimLeft(); }
+	CStringT &TrimLeft() { size_t n = 0; while(n < m_str.size() && IsSpace(m_str[n])) n++; m_str.erase(0, n); return *this; }
+	CStringT &TrimRight() { while(!m_str.empty() && IsSpace(m_str.back())) m_str.pop_back(); return *this; }
+	CStringT Tokenize(const char_t *separators, int &start) const
+	{
+		if(start < 0) return {};
+		const size_t first = m_str.find_first_not_of(separators, static_cast<size_t>(start));
+		if(first == m_str.npos) { start = -1; return {}; }
+		const size_t last = std::min(m_str.find_first_of(separators, first), m_str.size());
+		start = static_cast<int>(std::min(last + 1, m_str.size()));
+		return FromStd(m_str.substr(first, last - first));
+	}
+
+	char_t *GetBuffer() { return m_str.data(); }
+	char_t *GetBuffer(int size) { if(static_cast<size_t>(size) > m_str.size()) m_str.resize(static_cast<size_t>(size)); return m_str.data(); }
+	char_t *GetBufferSetLength(int size) { m_str.resize(static_cast<size_t>(size)); return m_str.data(); }
+	void ReleaseBuffer(int size = -1) { m_str.resize(size < 0 ? std::char_traits<char_t>::length(m_str.c_str()) : static_cast<size_t>(size)); }
+	void ReleaseBufferSetLength(int size) { m_str.resize(static_cast<size_t>(size)); }
+
+	void Format(const char_t *format, ...);
+	void AppendFormat(const char_t *format, ...);
+	BOOL LoadString(UINT id);
+	BSTR AllocSysString() const requires std::is_same_v<char_t, wchar_t> { return ::wcsdup(m_str.c_str()); }
 
 private:
-	std::wstring m_str;
+	static CStringT FromStd(std::basic_string<char_t> s) { CStringT r; r.m_str = std::move(s); return r; }
+	static int Index(size_t pos) { return pos == std::basic_string<char_t>::npos ? -1 : static_cast<int>(pos); }
+	static bool IsSpace(char_t c) { return c == ' ' || (c >= 9 && c <= 13); }
+	size_t Clamp(int n) const { return std::min(static_cast<size_t>(std::max(n, 0)), m_str.size()); }
+
+	std::basic_string<char_t> m_str;
 };
 
+using CString = CStringT<wchar_t>;
+using CStringW = CStringT<wchar_t>;
+using CStringA = CStringT<char>;
+
+////////////////////////////////////////////////////////////////////////////////
+// Geometry
+
+class CSize : public SIZE
+{
+public:
+	CSize() : SIZE{0, 0} {}
+	CSize(int x, int y) : SIZE{x, y} {}
+	CSize(SIZE s) : SIZE{s} {}
+	CSize(POINT p) : SIZE{p.x, p.y} {}
+	void SetSize(int x, int y) { cx = x; cy = y; }
+	bool operator==(SIZE s) const { return cx == s.cx && cy == s.cy; }
+	bool operator!=(SIZE s) const { return !(*this == s); }
+	CSize operator+(SIZE s) const { return {cx + s.cx, cy + s.cy}; }
+	CSize operator-(SIZE s) const { return {cx - s.cx, cy - s.cy}; }
+	CSize operator-() const { return {-cx, -cy}; }
+};
+
+class CPoint : public POINT
+{
+public:
+	CPoint() : POINT{0, 0} {}
+	CPoint(int px, int py) : POINT{px, py} {}
+	CPoint(POINT p) : POINT{p} {}
+	CPoint(SIZE s) : POINT{s.cx, s.cy} {}
+	explicit CPoint(LPARAM lp) : POINT{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)} {}
+	void SetPoint(int px, int py) { x = px; y = py; }
+	void Offset(int dx, int dy) { x += dx; y += dy; }
+	void Offset(POINT p) { x += p.x; y += p.y; }
+	bool operator==(POINT p) const { return x == p.x && y == p.y; }
+	bool operator!=(POINT p) const { return !(*this == p); }
+	CPoint operator+(SIZE s) const { return {x + s.cx, y + s.cy}; }
+	CPoint operator+(POINT p) const { return {x + p.x, y + p.y}; }
+	CPoint operator-(SIZE s) const { return {x - s.cx, y - s.cy}; }
+	CSize operator-(POINT p) const { return {x - p.x, y - p.y}; }
+	CPoint &operator+=(POINT p) { x += p.x; y += p.y; return *this; }
+	CPoint &operator-=(POINT p) { x -= p.x; y -= p.y; return *this; }
+};
+
+class CRect : public RECT
+{
+public:
+	CRect() : RECT{0, 0, 0, 0} {}
+	CRect(int l, int t, int r, int b) : RECT{l, t, r, b} {}
+	CRect(const RECT &r) : RECT{r} {}
+	CRect(const RECT *r) : RECT{*r} {}
+	CRect(POINT p, SIZE s) : RECT{p.x, p.y, p.x + s.cx, p.y + s.cy} {}
+	CRect(POINT a, POINT b) : RECT{a.x, a.y, b.x, b.y} {}
+	operator RECT *() { return this; }
+	operator const RECT *() const { return this; }
+	int Width() const { return right - left; }
+	int Height() const { return bottom - top; }
+	CSize Size() const { return {Width(), Height()}; }
+	CPoint TopLeft() const { return {left, top}; }
+	CPoint BottomRight() const { return {right, bottom}; }
+	CPoint CenterPoint() const { return {(left + right) / 2, (top + bottom) / 2}; }
+	BOOL IsRectEmpty() const { return ::IsRectEmpty(this); }
+	BOOL IsRectNull() const { return !left && !top && !right && !bottom; }
+	BOOL PtInRect(POINT p) const { return ::PtInRect(this, p); }
+	void SetRect(int l, int t, int r, int b) { left = l; top = t; right = r; bottom = b; }
+	void SetRectEmpty() { SetRect(0, 0, 0, 0); }
+	void InflateRect(int dx, int dy) { ::InflateRect(this, dx, dy); }
+	void InflateRect(int l, int t, int r, int b) { left -= l; top -= t; right += r; bottom += b; }
+	void DeflateRect(int dx, int dy) { ::InflateRect(this, -dx, -dy); }
+	void DeflateRect(int l, int t, int r, int b) { left += l; top += t; right -= r; bottom -= b; }
+	void OffsetRect(int dx, int dy) { ::OffsetRect(this, dx, dy); }
+	void OffsetRect(POINT p) { ::OffsetRect(this, p.x, p.y); }
+	void OffsetRect(SIZE s) { ::OffsetRect(this, s.cx, s.cy); }
+	void MoveToX(int x) { right += x - left; left = x; }
+	void MoveToY(int y) { bottom += y - top; top = y; }
+	void MoveToXY(int x, int y) { MoveToX(x); MoveToY(y); }
+	void NormalizeRect() { if(left > right) std::swap(left, right); if(top > bottom) std::swap(top, bottom); }
+	BOOL IntersectRect(const RECT *a, const RECT *b) { return ::IntersectRect(this, a, b); }
+	BOOL UnionRect(const RECT *a, const RECT *b) { return ::UnionRect(this, a, b); }
+	bool operator==(const RECT &r) const { return left == r.left && top == r.top && right == r.right && bottom == r.bottom; }
+	bool operator!=(const RECT &r) const { return !(*this == r); }
+	CRect operator+(POINT p) const { CRect r{*this}; r.OffsetRect(p); return r; }
+	CRect operator-(POINT p) const { CRect r{*this}; r.OffsetRect(-p.x, -p.y); return r; }
+};
+
+////////////////////////////////////////////////////////////////////////////////
+// Run-time class information
+
+class CObject;
+struct CRuntimeClass
+{
+	const char *m_lpszClassName;
+	CObject *(*m_pfnCreateObject)();
+	const CRuntimeClass *m_pBaseClass;
+	CObject *CreateObject() const { return m_pfnCreateObject ? m_pfnCreateObject() : nullptr; }
+	BOOL IsDerivedFrom(const CRuntimeClass *base) const
+	{
+		for(auto c = this; c; c = c->m_pBaseClass)
+			if(c == base) return TRUE;
+		return FALSE;
+	}
+};
+
+#define RUNTIME_CLASS(class_name) (const_cast<CRuntimeClass *>(&class_name::class##class_name))
+#define DECLARE_DYNAMIC(class_name) \
+public: \
+	static const CRuntimeClass class##class_name; \
+	CRuntimeClass *GetRuntimeClass() const override;
+#define DECLARE_DYNCREATE(class_name) DECLARE_DYNAMIC(class_name) static CObject *CreateObject();
+#define DECLARE_SERIAL(class_name) DECLARE_DYNCREATE(class_name)
+#define IMPLEMENT_RUNTIMECLASS_(class_name, base, create) \
+	const CRuntimeClass class_name::class##class_name{#class_name, create, RUNTIME_CLASS(base)}; \
+	CRuntimeClass *class_name::GetRuntimeClass() const { return RUNTIME_CLASS(class_name); }
+#define IMPLEMENT_DYNAMIC(class_name, base) IMPLEMENT_RUNTIMECLASS_(class_name, base, nullptr)
+#define IMPLEMENT_DYNCREATE(class_name, base) \
+	CObject *class_name::CreateObject() { return new class_name; } \
+	IMPLEMENT_RUNTIMECLASS_(class_name, base, &class_name::CreateObject)
+#define IMPLEMENT_SERIAL(class_name, base, schema) IMPLEMENT_DYNCREATE(class_name, base)
+
+class CDumpContext { };
+class CArchive { public: BOOL IsStoring() const { return FALSE; } };
+
+class CTime
+{
+public:
+	explicit CTime(time_t t) : m_time{t} {}
+	static CTime GetCurrentTime() { return CTime{::time(nullptr)}; }
+	CString Format(LPCTSTR format) const
+	{
+		wchar_t text[256];
+		tm local{};
+		::localtime_r(&m_time, &local);
+		return CString{text, static_cast<int>(::wcsftime(text, 256, format, &local))};
+	}
+private:
+	time_t m_time;
+};
+class CObject
+{
+public:
+	static const CRuntimeClass classCObject;
+	virtual CRuntimeClass *GetRuntimeClass() const { return const_cast<CRuntimeClass *>(&classCObject); }
+	virtual ~CObject() = default;
+	CObject() = default;
+	CObject(const CObject &) = delete;
+	CObject &operator=(const CObject &) = delete;
+	BOOL IsKindOf(const CRuntimeClass *c) const { return GetRuntimeClass()->IsDerivedFrom(c); }
+	virtual void Serialize(CArchive &) {}
+	virtual void AssertValid() const {}
+	virtual void Dump(CDumpContext &) const {}
+};
+#define DYNAMIC_DOWNCAST(class_name, object) (dynamic_cast<class_name *>(object))
+#define STATIC_DOWNCAST(class_name, object) (static_cast<class_name *>(object))
+
+class CException : public CObject { public: virtual int ReportError(UINT = 0, UINT = 0) { return 0; } void Delete() { delete this; } };
+class CMemoryException : public CException { };
+class CUserException : public CException { };
+class CFileException : public CException { };
+[[noreturn]] void AfxThrowMemoryException();
+#define TRY try
+#define CATCH_ALL(e) catch(CException *e)
+#define END_CATCH_ALL
+
+////////////////////////////////////////////////////////////////////////////////
+// Message maps
+
+class CCmdTarget;
+class CCmdUI;
 class CWnd;
+class CDC;
+class CMenu;
+class CScrollBar;
 class ControlHost;
+
+// What has to be passed to a handler of WM_COMMAND, WM_NOTIFY and command updates
+struct AFX_CMDINFO
+{
+	UINT id = 0;
+	int code = 0;
+	NMHDR *notify = nullptr;
+	LRESULT result = 0;
+	CCmdUI *cmdUI = nullptr;
+};
 
 struct AFX_MSGMAP_ENTRY
 {
-	UINT message, code;
-	int id;
-	LRESULT (*handler)(CWnd *, WPARAM, LPARAM);
+	enum Kind { Message, Command, UpdateUI, Notify, Reflect };
+	Kind kind;
+	UINT message;      // Message: the window message
+	int code;          // Command, Notify: notification code
+	UINT id, lastID;   // Command, Notify, UpdateUI: control or menu item
+	// Returns false if other handlers should be tried
+	bool (*handler)(CCmdTarget *target, WPARAM wParam, LPARAM lParam, LRESULT &result);
 };
 
 struct AFX_MSGMAP
@@ -145,88 +350,1143 @@ protected: \
 		return &map; \
 	}
 
-#define ON_MESSAGE(message, func) \
-	AFX_MSGMAP_ENTRY{message, 0, 0, [](CWnd *wnd, WPARAM w, LPARAM l) -> LRESULT { return (static_cast<ThisClass *>(wnd)->*(func))(w, l); }},
-#define ON_WM_CHAR() \
-	AFX_MSGMAP_ENTRY{WM_CHAR, 0, 0, [](CWnd *wnd, WPARAM w, LPARAM l) -> LRESULT { static_cast<ThisClass *>(wnd)->OnChar(static_cast<UINT>(w), l & 0xFFFF, (l >> 16) & 0xFFFF); return 0; }},
-#define ON_CONTROL(code, id, func) \
-	AFX_MSGMAP_ENTRY{WM_COMMAND, code, id, [](CWnd *wnd, WPARAM, LPARAM) -> LRESULT { (static_cast<ThisClass *>(wnd)->*(func))(); return 0; }},
-#define ON_EN_UPDATE(id, func) ON_CONTROL(EN_UPDATE, id, func)
-#define ON_EN_CHANGE(id, func) ON_CONTROL(EN_CHANGE, id, func)
-#define ON_BN_CLICKED(id, func) ON_CONTROL(BN_CLICKED, id, func)
-#define ON_COMMAND(id, func) ON_CONTROL(BN_CLICKED, id, func)
+#define AFX_ENTRY_(kind, message, code, id, lastID, ...) \
+	AFX_MSGMAP_ENTRY{AFX_MSGMAP_ENTRY::kind, static_cast<UINT>(message), static_cast<int>(code), static_cast<UINT>(id), static_cast<UINT>(lastID), \
+		[]([[maybe_unused]] CCmdTarget *target, [[maybe_unused]] WPARAM w, [[maybe_unused]] LPARAM l, [[maybe_unused]] LRESULT &result) -> bool { \
+			[[maybe_unused]] auto self = static_cast<ThisClass *>(target); __VA_ARGS__ return true; }},
+#define AFX_WM_(message, ...) AFX_ENTRY_(Message, message, 0, 0, 0, __VA_ARGS__)
+#define AFX_CMD_ (reinterpret_cast<AFX_CMDINFO *>(l))
+#define AFX_PT_ (CPoint{l})
 
-class CWnd
+template <typename T, typename Tbase>
+inline LRESULT AfxCallMessage(T *self, LRESULT (Tbase::*func)(WPARAM, LPARAM), WPARAM w, LPARAM l) { return (self->*func)(w, l); }
+#define ON_MESSAGE(message, func) AFX_WM_(message, result = AfxCallMessage(self, func, w, l);)
+#define ON_REGISTERED_MESSAGE(message, func) ON_MESSAGE(message, func)
+// Selects the overload without parameters
+template <typename T>
+inline void AfxCallCommand(T *self, void (T::*func)()) { (self->*func)(); }
+template <typename T, typename Tbase, typename Tret>
+	requires (std::is_base_of_v<Tbase, T> && !(std::is_same_v<Tbase, T> && std::is_void_v<Tret>))
+inline void AfxCallCommand(T *self, Tret (Tbase::*func)()) { (self->*func)(); }
+#define ON_CONTROL(code, id, func) AFX_ENTRY_(Command, 0, code, id, id, AfxCallCommand(self, func);)
+#define ON_COMMAND(id, func) ON_CONTROL(0, id, func)
+#define ON_COMMAND_RANGE(first, last, func) AFX_ENTRY_(Command, 0, 0, first, last, (self->*(func))(AFX_CMD_->id);)
+#define ON_CONTROL_RANGE(code, first, last, func) AFX_ENTRY_(Command, 0, code, first, last, (self->*(func))(AFX_CMD_->id);)
+#define ON_COMMAND_EX(first, func) AFX_ENTRY_(Command, 0, 0, first, first, return (self->*(func))(AFX_CMD_->id) != FALSE;)
+#define ON_UPDATE_COMMAND_UI(id, func) AFX_ENTRY_(UpdateUI, 0, 0, id, id, (self->*(func))(AFX_CMD_->cmdUI);)
+#define ON_UPDATE_COMMAND_UI_RANGE(id, last, func) AFX_ENTRY_(UpdateUI, 0, 0, id, last, (self->*(func))(AFX_CMD_->cmdUI);)
+#define ON_NOTIFY(code, id, func) AFX_ENTRY_(Notify, 0, code, id, id, (self->*(func))(AFX_CMD_->notify, &AFX_CMD_->result);)
+#define ON_NOTIFY_RANGE(code, first, last, func) AFX_ENTRY_(Notify, 0, code, first, last, (self->*(func))(AFX_CMD_->id, AFX_CMD_->notify, &AFX_CMD_->result);)
+#define ON_NOTIFY_EX(code, first, func) AFX_ENTRY_(Notify, 0, code, first, first, return (self->*(func))(AFX_CMD_->id, AFX_CMD_->notify, &AFX_CMD_->result) != FALSE;)
+#define ON_NOTIFY_EX_RANGE(code, first, last, func) AFX_ENTRY_(Notify, 0, code, first, last, return (self->*(func))(AFX_CMD_->id, AFX_CMD_->notify, &AFX_CMD_->result) != FALSE;)
+#define ON_NOTIFY_REFLECT(code, func) AFX_ENTRY_(Reflect, 0, code, 0, 0, (self->*(func))(AFX_CMD_->notify, &AFX_CMD_->result);)
+#define ON_EN_CHANGE(id, func) ON_CONTROL(EN_CHANGE, id, func)
+#define ON_EN_UPDATE(id, func) ON_CONTROL(EN_UPDATE, id, func)
+#define ON_EN_SETFOCUS(id, func) ON_CONTROL(EN_SETFOCUS, id, func)
+#define ON_EN_KILLFOCUS(id, func) ON_CONTROL(EN_KILLFOCUS, id, func)
+#define ON_BN_CLICKED(id, func) ON_CONTROL(BN_CLICKED, id, func)
+#define ON_CBN_SELCHANGE(id, func) ON_CONTROL(CBN_SELCHANGE, id, func)
+#define ON_CBN_SELENDOK(id, func) ON_CONTROL(CBN_SELENDOK, id, func)
+#define ON_CBN_EDITCHANGE(id, func) ON_CONTROL(CBN_EDITCHANGE, id, func)
+#define ON_CBN_DROPDOWN(id, func) ON_CONTROL(CBN_DROPDOWN, id, func)
+#define ON_LBN_SELCHANGE(id, func) ON_CONTROL(LBN_SELCHANGE, id, func)
+#define ON_LBN_DBLCLK(id, func) ON_CONTROL(LBN_DBLCLK, id, func)
+
+#define ON_WM_CREATE() AFX_WM_(WM_CREATE, result = self->OnCreate(reinterpret_cast<LPCREATESTRUCT>(l));)
+#define ON_WM_DESTROY() AFX_WM_(WM_DESTROY, self->OnDestroy();)
+#define ON_WM_CLOSE() AFX_WM_(WM_CLOSE, self->OnClose();)
+#define ON_WM_SIZE() AFX_WM_(WM_SIZE, self->OnSize(static_cast<UINT>(w), LOWORD(l), HIWORD(l));)
+#define ON_WM_PAINT() AFX_WM_(WM_PAINT, self->OnPaint();)
+#define ON_WM_ERASEBKGND() AFX_WM_(WM_ERASEBKGND, result = self->OnEraseBkgnd(CDC::FromHandle(reinterpret_cast<HDC>(w)));)
+#define ON_WM_TIMER() AFX_WM_(WM_TIMER, self->OnTimer(static_cast<UINT_PTR>(w));)
+#define ON_WM_SETFOCUS() AFX_WM_(WM_SETFOCUS, self->OnSetFocus(CWnd::FromHandle(reinterpret_cast<HWND>(w)));)
+#define ON_WM_KILLFOCUS() AFX_WM_(WM_KILLFOCUS, self->OnKillFocus(CWnd::FromHandle(reinterpret_cast<HWND>(w)));)
+#define ON_WM_SHOWWINDOW() AFX_WM_(WM_SHOWWINDOW, self->OnShowWindow(static_cast<BOOL>(w), static_cast<UINT>(l));)
+#define ON_WM_ACTIVATE() AFX_WM_(WM_ACTIVATE, self->OnActivate(LOWORD(w), CWnd::FromHandle(reinterpret_cast<HWND>(l)), HIWORD(w));)
+#define ON_WM_ACTIVATEAPP() AFX_WM_(WM_ACTIVATEAPP, self->OnActivateApp(static_cast<BOOL>(w), static_cast<DWORD>(l));)
+#define ON_WM_CHAR() AFX_WM_(WM_CHAR, self->OnChar(static_cast<UINT>(w), LOWORD(l), HIWORD(l));)
+#define ON_WM_KEYDOWN() AFX_WM_(WM_KEYDOWN, self->OnKeyDown(static_cast<UINT>(w), LOWORD(l), HIWORD(l));)
+#define ON_WM_KEYUP() AFX_WM_(WM_KEYUP, self->OnKeyUp(static_cast<UINT>(w), LOWORD(l), HIWORD(l));)
+#define ON_WM_GETDLGCODE() AFX_WM_(WM_GETDLGCODE, result = self->OnGetDlgCode();)
+#define ON_WM_MOUSEMOVE() AFX_WM_(WM_MOUSEMOVE, self->OnMouseMove(static_cast<UINT>(w), AFX_PT_);)
+#define ON_WM_LBUTTONDOWN() AFX_WM_(WM_LBUTTONDOWN, self->OnLButtonDown(static_cast<UINT>(w), AFX_PT_);)
+#define ON_WM_LBUTTONUP() AFX_WM_(WM_LBUTTONUP, self->OnLButtonUp(static_cast<UINT>(w), AFX_PT_);)
+#define ON_WM_LBUTTONDBLCLK() AFX_WM_(WM_LBUTTONDBLCLK, self->OnLButtonDblClk(static_cast<UINT>(w), AFX_PT_);)
+#define ON_WM_RBUTTONDOWN() AFX_WM_(WM_RBUTTONDOWN, self->OnRButtonDown(static_cast<UINT>(w), AFX_PT_);)
+#define ON_WM_RBUTTONUP() AFX_WM_(WM_RBUTTONUP, self->OnRButtonUp(static_cast<UINT>(w), AFX_PT_);)
+#define ON_WM_RBUTTONDBLCLK() AFX_WM_(WM_RBUTTONDBLCLK, self->OnRButtonDblClk(static_cast<UINT>(w), AFX_PT_);)
+#define ON_WM_MBUTTONDOWN() AFX_WM_(WM_MBUTTONDOWN, self->OnMButtonDown(static_cast<UINT>(w), AFX_PT_);)
+#define ON_WM_MBUTTONUP() AFX_WM_(WM_MBUTTONUP, self->OnMButtonUp(static_cast<UINT>(w), AFX_PT_);)
+#define ON_WM_XBUTTONUP() AFX_WM_(WM_XBUTTONUP, self->OnXButtonUp(LOWORD(w), HIWORD(w), AFX_PT_);)
+#define ON_WM_MOUSEWHEEL() AFX_WM_(WM_MOUSEWHEEL, result = self->OnMouseWheel(LOWORD(w), static_cast<short>(HIWORD(w)), AFX_PT_);)
+#define ON_WM_MOUSEHWHEEL() AFX_WM_(WM_MOUSEHWHEEL, self->OnMouseHWheel(LOWORD(w), static_cast<short>(HIWORD(w)), AFX_PT_);)
+#define ON_WM_MOUSELEAVE() AFX_WM_(WM_MOUSELEAVE, self->OnMouseLeave();)
+#define ON_WM_CONTEXTMENU() AFX_WM_(WM_CONTEXTMENU, self->OnContextMenu(CWnd::FromHandle(reinterpret_cast<HWND>(w)), AFX_PT_);)
+#define ON_WM_SETCURSOR() AFX_WM_(WM_SETCURSOR, result = self->OnSetCursor(CWnd::FromHandle(reinterpret_cast<HWND>(w)), LOWORD(l), HIWORD(l));)
+#define ON_WM_HSCROLL() AFX_WM_(WM_HSCROLL, self->OnHScroll(LOWORD(w), HIWORD(w), reinterpret_cast<CScrollBar *>(CWnd::FromHandle(reinterpret_cast<HWND>(l))));)
+#define ON_WM_VSCROLL() AFX_WM_(WM_VSCROLL, self->OnVScroll(LOWORD(w), HIWORD(w), reinterpret_cast<CScrollBar *>(CWnd::FromHandle(reinterpret_cast<HWND>(l))));)
+#define ON_WM_SYSCOMMAND() AFX_WM_(WM_SYSCOMMAND, self->OnSysCommand(static_cast<UINT>(w), l);)
+#define ON_WM_QUERYENDSESSION() AFX_WM_(WM_QUERYENDSESSION, result = self->OnQueryEndSession();)
+#define ON_WM_DEVICECHANGE() AFX_WM_(WM_DEVICECHANGE, result = self->OnDeviceChange(static_cast<UINT>(w), static_cast<DWORD_PTR>(l));)
+#define ON_WM_DROPFILES() AFX_WM_(WM_DROPFILES, self->OnDropFiles(reinterpret_cast<HDROP>(w));)
+#define ON_WM_MDIACTIVATE() AFX_WM_(WM_MDIACTIVATE, self->OnMDIActivate(self->m_hWnd == reinterpret_cast<HWND>(l), CWnd::FromHandle(reinterpret_cast<HWND>(l)), CWnd::FromHandle(reinterpret_cast<HWND>(w)));)
+#define ON_WM_GETMINMAXINFO() AFX_WM_(0x24, self->OnGetMinMaxInfo(reinterpret_cast<MINMAXINFO *>(l));)
+#define ON_WM_NCACTIVATE() AFX_WM_(WM_NCACTIVATE, result = self->OnNcActivate(static_cast<BOOL>(w));)
+#define ON_WM_NCPAINT() AFX_WM_(WM_NCPAINT, self->OnNcPaint();)
+#define ON_WM_NCHITTEST() AFX_WM_(WM_NCHITTEST, result = self->OnNcHitTest(AFX_PT_);)
+#define ON_WM_NCCALCSIZE() AFX_WM_(WM_NCCALCSIZE, self->OnNcCalcSize(static_cast<BOOL>(w), reinterpret_cast<NCCALCSIZE_PARAMS *>(l));)
+#define ON_WM_NCMOUSEMOVE() AFX_WM_(WM_NCMOUSEMOVE, self->OnNcMouseMove(static_cast<UINT>(w), AFX_PT_);)
+#define ON_WM_NCLBUTTONDOWN() AFX_WM_(WM_NCLBUTTONDOWN, self->OnNcLButtonDown(static_cast<UINT>(w), AFX_PT_);)
+#define ON_WM_NCLBUTTONUP() AFX_WM_(WM_NCLBUTTONUP, self->OnNcLButtonUp(static_cast<UINT>(w), AFX_PT_);)
+#define ON_WM_NCLBUTTONDBLCLK() AFX_WM_(WM_NCLBUTTONDBLCLK, self->OnNcLButtonDblClk(static_cast<UINT>(w), AFX_PT_);)
+
+struct AFX_CMDHANDLERINFO { CCmdTarget *pTarget; };
+#define CN_COMMAND 0
+#define CN_UPDATE_COMMAND_UI (-1)
+
+class CCmdTarget : public CObject
 {
 public:
-	CWnd() = default;
-	CWnd(const CWnd &) = delete;
-	CWnd &operator=(const CWnd &) = delete;
-	virtual ~CWnd();
-
-	HWND m_hWnd = nullptr;
-	operator HWND() const { return m_hWnd; }
-
-	BOOL SubclassDlgItem(UINT id, CWnd *parent);
-	DWORD GetStyle() const;
-	int GetWindowText(TCHAR *buffer, int size) const;
-	void GetWindowText(CString &str) const;
-	void SetWindowText(const TCHAR *text);
-	LRESULT SendMessage(UINT message, WPARAM wParam = 0, LPARAM lParam = 0);
-
-	void SetDlgItemInt(int id, UINT value, BOOL isSigned = TRUE);
-	UINT GetDlgItemInt(int id, BOOL *translated = nullptr, BOOL isSigned = TRUE) const;
-
-	BOOL EnableToolTips(BOOL = TRUE) { return TRUE; }
-	void EnableActiveAccessibility() {}
+	virtual BOOL OnCmdMsg(UINT id, int code, void *extra, AFX_CMDHANDLERINFO *info);
 	virtual HRESULT get_accName(VARIANT, BSTR *) { return S_FALSE; }
 	virtual HRESULT get_accValue(VARIANT, BSTR *) { return S_FALSE; }
 	virtual HRESULT get_accDescription(VARIANT, BSTR *) { return S_FALSE; }
-
-	virtual BOOL PreTranslateMessage(MSG *) { return FALSE; }
-	virtual INT_PTR OnToolHitTest(CPoint, TOOLINFO *) const { return -1; }
-	virtual LRESULT WindowProc(UINT message, WPARAM wParam, LPARAM lParam);
-	virtual LRESULT DefWindowProc(UINT message, WPARAM wParam, LPARAM lParam);
+	void EnableActiveAccessibility() {}
+	void BeginWaitCursor();
+	void EndWaitCursor();
+	void RestoreWaitCursor() {}
+	void EnableAutomation() {}
 
 protected:
-	void OnChar(UINT nChar, UINT nRepCnt, UINT nFlags);
-
 	static const AFX_MSGMAP *GetThisMessageMap();
 	virtual const AFX_MSGMAP *GetMessageMap() const;
-
-	ControlHost *m_host = nullptr;
-	friend class ControlHost;
+	bool FindHandler(AFX_MSGMAP_ENTRY::Kind kind, UINT message, int code, UINT id, WPARAM w, LPARAM l, LRESULT &result, bool call = true);
 };
 
-class CButton : public CWnd { };
-class CComboBox : public CWnd { };
+class CWaitCursor { public: CWaitCursor(); ~CWaitCursor(); void Restore() {} };
+
+class CCmdUI
+{
+public:
+	virtual ~CCmdUI() = default;
+	UINT m_nID = 0, m_nIndex = 0;
+	CMenu *m_pMenu = nullptr;
+	CWnd *m_pOther = nullptr;
+	virtual void Enable(BOOL = TRUE) {}
+	virtual void SetCheck(int = 1) {}
+	virtual void SetRadio(BOOL on = TRUE) { SetCheck(on); }
+	virtual void SetText(LPCTSTR) {}
+	void ContinueRouting() {}
+};
+
+////////////////////////////////////////////////////////////////////////////////
+// GDI
+
+class CGdiObject : public CObject
+{
+public:
+	~CGdiObject() override { DeleteObject(); }
+	HGDIOBJ m_hObject = nullptr;
+	BOOL Attach(HGDIOBJ object) { DeleteObject(); m_hObject = object; return object != nullptr; }
+	HGDIOBJ Detach() { return std::exchange(m_hObject, nullptr); }
+	HGDIOBJ GetSafeHandle() const { return this ? m_hObject : nullptr; }
+	BOOL DeleteObject() { return m_hObject ? ::DeleteObject(Detach()) : FALSE; }
+	BOOL CreateStockObject(int index) { return Attach(::GetStockObject(index)); }
+	int GetObject(int size, void *out) const { return ::GetObject(m_hObject, size, out); }
+};
+
+class CPen : public CGdiObject
+{
+public:
+	CPen() = default;
+	CPen(int style, int width, COLORREF color) { CreatePen(style, width, color); }
+	BOOL CreatePen(int style, int width, COLORREF color) { return Attach(::CreatePen(style, width, color)); }
+	operator HPEN() const { return static_cast<HPEN>(m_hObject); }
+};
+class CBrush : public CGdiObject
+{
+public:
+	CBrush() = default;
+	explicit CBrush(COLORREF color) { CreateSolidBrush(color); }
+	BOOL CreateSolidBrush(COLORREF color) { return Attach((::CreateSolidBrush(color))); }
+	operator HBRUSH() const { return static_cast<HBRUSH>(m_hObject); }
+	static CBrush *FromHandle(HBRUSH brush);
+};
+class CFont : public CGdiObject
+{
+public:
+	BOOL CreateFontIndirect(const LOGFONT *font) { return Attach((::CreateFontIndirect(font))); }
+	BOOL CreateFont(int height, int width, int escapement, int orientation, int weight, BYTE italic, BYTE underline, BYTE strikeOut, BYTE charSet, BYTE outPrecision, BYTE clipPrecision, BYTE quality, BYTE pitch, LPCTSTR name);
+	BOOL CreatePointFont(int size, LPCTSTR name, CDC *dc = nullptr);
+	int GetLogFont(LOGFONT *font) const { return GetObject(sizeof(LOGFONT), font); }
+	operator HFONT() const { return static_cast<HFONT>(m_hObject); }
+	static CFont *FromHandle(HFONT font);
+};
+class CBitmap : public CGdiObject
+{
+public:
+	BOOL CreateCompatibleBitmap(CDC *dc, int width, int height);
+	BOOL LoadBitmap(UINT id);
+	int GetBitmap(BITMAP *out) const { return GetObject(sizeof(BITMAP), out); }
+	operator HBITMAP() const { return static_cast<HBITMAP>(m_hObject); }
+};
+class CRgn : public CGdiObject
+{
+public:
+	BOOL CreateRectRgn(int l, int t, int r, int b) { return Attach((::CreateRectRgn(l, t, r, b))); }
+	operator HRGN() const { return static_cast<HRGN>(m_hObject); }
+};
+
+class CDC : public CObject
+{
+public:
+	~CDC() override { if(m_owned) DeleteDC(); }
+	HDC m_hDC = nullptr;
+	operator HDC() const { return m_hDC; }
+	HDC GetSafeHdc() const { return m_hDC; }
+	static CDC *FromHandle(HDC dc);
+	static CBrush *GetHalftoneBrush();
+	BOOL Attach(HDC dc) { m_hDC = dc; return TRUE; }
+	HDC Detach() { return std::exchange(m_hDC, nullptr); }
+	BOOL CreateCompatibleDC(CDC *dc) { m_owned = true; m_hDC = ::CreateCompatibleDC(dc ? dc->m_hDC : nullptr); return TRUE; }
+	BOOL DeleteDC() { m_owned = false; return m_hDC ? ::DeleteDC(Detach()) : FALSE; }
+	virtual BOOL IsPrinting() const { return FALSE; }
+
+	CPen *SelectObject(CPen *o) { return Select(o); }
+	CBrush *SelectObject(CBrush *o) { return Select(o); }
+	CFont *SelectObject(CFont *o) { return Select(o); }
+	CBitmap *SelectObject(CBitmap *o) { return Select(o); }
+	CGdiObject *SelectObject(CGdiObject *o) { return Select(o); }
+	HGDIOBJ SelectObject(const CGdiObject &o) { return ::SelectObject(m_hDC, o.m_hObject); }
+	HGDIOBJ SelectObject(HGDIOBJ o) { return ::SelectObject(m_hDC, o); }
+	CGdiObject *SelectStockObject(int index);
+	int SaveDC() { return ::SaveDC(m_hDC); }
+	BOOL RestoreDC(int state) { return ::RestoreDC(m_hDC, state); }
+	COLORREF SetTextColor(COLORREF c) { return ::SetTextColor(m_hDC, c); }
+	COLORREF SetBkColor(COLORREF c) { return ::SetBkColor(m_hDC, c); }
+	int SetBkMode(int mode) { return ::SetBkMode(m_hDC, mode); }
+	COLORREF SetDCBrushColor(COLORREF c) { return ::SetDCBrushColor(m_hDC, c); }
+	COLORREF SetDCPenColor(COLORREF c) { return ::SetDCPenColor(m_hDC, c); }
+	UINT SetTextAlign(UINT align) { return ::SetTextAlign(m_hDC, align); }
+	int GetDeviceCaps(int index) const { return ::GetDeviceCaps(m_hDC, index); }
+	int GetClipBox(RECT *rect) const { return ::GetClipBox(m_hDC, rect); }
+	BOOL RectVisible(const RECT *rect) const { return ::RectVisible(m_hDC, rect); }
+	int IntersectClipRect(const RECT *r) { return ::IntersectClipRect(m_hDC, r->left, r->top, r->right, r->bottom); }
+	int ExcludeClipRect(const RECT *r) { return ::ExcludeClipRect(m_hDC, r->left, r->top, r->right, r->bottom); }
+	int SelectClipRgn(CRgn *r) { return ::SelectClipRgn(m_hDC, r ? static_cast<HRGN>(*r) : nullptr); }
+
+	BOOL MoveTo(int x, int y) { return ::MoveToEx(m_hDC, x, y, nullptr); }
+	BOOL MoveTo(POINT p) { return MoveTo(p.x, p.y); }
+	BOOL LineTo(int x, int y) { return ::LineTo(m_hDC, x, y); }
+	BOOL LineTo(POINT p) { return LineTo(p.x, p.y); }
+	BOOL Polyline(const POINT *p, int n) { return ::Polyline(m_hDC, p, n); }
+	BOOL Rectangle(const RECT *r) { return ::Rectangle(m_hDC, r->left, r->top, r->right, r->bottom); }
+	BOOL Rectangle(int l, int t, int r, int b) { return ::Rectangle(m_hDC, l, t, r, b); }
+	BOOL Ellipse(const RECT *r) { return ::Ellipse(m_hDC, r->left, r->top, r->right, r->bottom); }
+	BOOL Ellipse(int l, int t, int r, int b) { return ::Ellipse(m_hDC, l, t, r, b); }
+	COLORREF SetPixel(int x, int y, COLORREF c) { return ::SetPixel(m_hDC, x, y, c); }
+	void FillRect(const RECT *r, CBrush *brush) { ::FillRect(m_hDC, r, *brush); }
+	void FrameRect(const RECT *r, CBrush *brush) { ::FrameRect(m_hDC, r, *brush); }
+	void InvertRect(const RECT *r) { ::InvertRect(m_hDC, r); }
+	void FillSolidRect(const RECT *r, COLORREF color);
+	void FillSolidRect(int x, int y, int w, int h, COLORREF color) { const RECT r{x, y, x + w, y + h}; FillSolidRect(&r, color); }
+	void Draw3dRect(const RECT *r, COLORREF topLeft, COLORREF bottomRight);
+	BOOL PatBlt(int x, int y, int w, int h, DWORD rop) { return ::PatBlt(m_hDC, x, y, w, h, rop); }
+	void DrawFocusRect(const RECT *r) { ::DrawFocusRect(m_hDC, r); }
+	BOOL DrawEdge(RECT *r, UINT edge, UINT flags) { return ::DrawEdge(m_hDC, r, edge, flags); }
+	BOOL BitBlt(int x, int y, int w, int h, CDC *src, int sx, int sy, DWORD rop) { return ::BitBlt(m_hDC, x, y, w, h, src ? src->m_hDC : nullptr, sx, sy, rop); }
+	BOOL TransparentBlt(int x, int y, int w, int h, CDC *src, int sx, int sy, int sw, int sh, UINT color) { return ::TransparentBlt(m_hDC, x, y, w, h, src->m_hDC, sx, sy, sw, sh, color); }
+	BOOL StretchBlt(int x, int y, int w, int h, CDC *src, int sx, int sy, int sw, int sh, DWORD rop) { return ::StretchBlt(m_hDC, x, y, w, h, src->m_hDC, sx, sy, sw, sh, rop); }
+	int DrawText(LPCTSTR s, int n, RECT *r, UINT format) { return ::DrawText(m_hDC, s, n, r, format); }
+	int DrawText(const CString &s, RECT *r, UINT format) { return ::DrawText(m_hDC, s, s.GetLength(), r, format); }
+	BOOL TextOut(int x, int y, LPCTSTR s, int n) { return ::TextOut(m_hDC, x, y, s, n); }
+	BOOL TextOut(int x, int y, const CString &s) { return ::TextOut(m_hDC, x, y, s, s.GetLength()); }
+	CSize GetTextExtent(LPCTSTR s, int n) const { CSize size; ::GetTextExtentPoint32(m_hDC, s, n, &size); return size; }
+	CSize GetTextExtent(const CString &s) const { return GetTextExtent(s, s.GetLength()); }
+	BOOL GetTextMetrics(TEXTMETRIC *m) const { return ::GetTextMetrics(m_hDC, m); }
+
+protected:
+	template <typename T>
+	T *Select(T *object);
+	bool m_owned = false;
+};
+struct CPrintInfo { };
+
+class CPaintDC : public CDC { public: explicit CPaintDC(CWnd *wnd); ~CPaintDC() override; PAINTSTRUCT m_ps{}; private: CWnd *m_wnd; };
+class CClientDC : public CDC { public: explicit CClientDC(CWnd *wnd); ~CClientDC() override; private: HWND m_hWnd; };
+class CWindowDC : public CDC { public: explicit CWindowDC(CWnd *wnd); ~CWindowDC() override; private: HWND m_hWnd; };
+
+struct IMAGEINFO { HBITMAP hbmImage, hbmMask; RECT rcImage; };
+class CImageList : public CObject
+{
+public:
+	~CImageList() override;
+	HIMAGELIST m_hImageList = nullptr;
+	operator HIMAGELIST() const { return m_hImageList; }
+	HIMAGELIST GetSafeHandle() const { return m_hImageList; }
+	BOOL Create(int cx, int cy, UINT flags, int initial, int grow);
+	BOOL DeleteImageList();
+	int Add(CBitmap *image, CBitmap *mask);
+	int Add(CBitmap *image, COLORREF mask);
+	int Add(HICON icon);
+	int GetImageCount() const;
+	BOOL GetImageInfo(int index, IMAGEINFO *info) const;
+	BOOL Draw(CDC *dc, int index, POINT pt, UINT style);
+};
+
+class CMenu : public CObject
+{
+public:
+	~CMenu() override { if(m_owned) DestroyMenu(); }
+	HMENU m_hMenu = nullptr;
+	operator HMENU() const { return m_hMenu; }
+	HMENU GetSafeHmenu() const { return m_hMenu; }
+	static CMenu *FromHandle(HMENU menu);
+	BOOL Attach(HMENU menu) { m_hMenu = menu; m_owned = true; return TRUE; }
+	HMENU Detach() { m_owned = false; return std::exchange(m_hMenu, nullptr); }
+	BOOL CreateMenu() { return Attach(::CreateMenu()); }
+	BOOL CreatePopupMenu() { return Attach(::CreatePopupMenu()); }
+	BOOL LoadMenu(UINT id);
+	BOOL DestroyMenu() { return m_hMenu ? ::DestroyMenu(Detach()) : FALSE; }
+	BOOL AppendMenu(UINT flags, UINT_PTR id = 0, LPCTSTR text = nullptr) { return ::AppendMenu(m_hMenu, flags, id, text); }
+	BOOL InsertMenu(UINT pos, UINT flags, UINT_PTR id = 0, LPCTSTR text = nullptr) { return ::InsertMenu(m_hMenu, pos, flags, id, text); }
+	BOOL ModifyMenu(UINT pos, UINT flags, UINT_PTR id = 0, LPCTSTR text = nullptr) { return ::ModifyMenu(m_hMenu, pos, flags, id, text); }
+	BOOL RemoveMenu(UINT pos, UINT flags) { return ::RemoveMenu(m_hMenu, pos, flags); }
+	BOOL DeleteMenu(UINT pos, UINT flags) { return ::DeleteMenu(m_hMenu, pos, flags); }
+	UINT CheckMenuItem(UINT id, UINT flags) { return ::CheckMenuItem(m_hMenu, id, flags); }
+	UINT EnableMenuItem(UINT id, UINT flags) { return static_cast<UINT>(::EnableMenuItem(m_hMenu, id, flags)); }
+	int GetMenuItemCount() const { return ::GetMenuItemCount(m_hMenu); }
+	UINT GetMenuItemID(int pos) const { return ::GetMenuItemID(m_hMenu, pos); }
+	UINT GetMenuState(UINT id, UINT flags) const { return ::GetMenuState(m_hMenu, id, flags); }
+	int GetMenuString(UINT id, CString &text, UINT flags) const;
+	CMenu *GetSubMenu(int pos) const { return FromHandle(::GetSubMenu(m_hMenu, pos)); }
+	BOOL TrackPopupMenu(UINT flags, int x, int y, CWnd *wnd, const RECT *rect = nullptr);
+
+private:
+	bool m_owned = false;
+};
+
+using POSITION = struct POSITION__ *;
+
+////////////////////////////////////////////////////////////////////////////////
+// Windows
+
+class CDocument;
+class CFrameWnd;
+class CView;
+struct CCreateContext { CRuntimeClass *m_pNewViewClass = nullptr; CDocument *m_pCurrentDoc = nullptr; class CDocTemplate *m_pNewDocTemplate = nullptr; CView *m_pLastView = nullptr; CFrameWnd *m_pCurrentFrame = nullptr; };
+class CDataExchange { public: BOOL m_bSaveAndValidate = FALSE; CWnd *m_pDlgWnd = nullptr; void Fail(); };
+
+class CMFCDynamicLayout;
+class CWnd : public CCmdTarget
+{
+public:
+	static const CRuntimeClass classCWnd;
+	CRuntimeClass *GetRuntimeClass() const override { return const_cast<CRuntimeClass *>(&classCWnd); }
+	CWnd() = default;
+	~CWnd() override;
+
+	HWND m_hWnd = nullptr;
+	operator HWND() const { return m_hWnd; }
+	HWND GetSafeHwnd() const { return this ? m_hWnd : nullptr; }
+	static CWnd *FromHandle(HWND hwnd);
+	static CWnd *FromHandlePermanent(HWND hwnd);
+
+	virtual BOOL Create(LPCTSTR className, LPCTSTR name, DWORD style, const RECT &rect, CWnd *parent, UINT id, CCreateContext *context = nullptr);
+	virtual BOOL CreateEx(DWORD exStyle, LPCTSTR className, LPCTSTR name, DWORD style, const RECT &rect, CWnd *parent, UINT id, LPVOID param = nullptr);
+	virtual BOOL PreCreateWindow(CREATESTRUCT &) { return TRUE; }
+	virtual BOOL DestroyWindow();
+	virtual void PreSubclassWindow() {}
+	virtual void PostNcDestroy() {}
+	BOOL SubclassWindow(HWND hwnd);
+	HWND UnsubclassWindow();
+	BOOL SubclassDlgItem(UINT id, CWnd *parent) { return SubclassWindow(::GetDlgItem(parent->m_hWnd, static_cast<int>(id))); }
+
+	DWORD GetStyle() const { return static_cast<DWORD>(::GetWindowLongPtr(m_hWnd, GWL_STYLE)); }
+	DWORD GetExStyle() const { return static_cast<DWORD>(::GetWindowLongPtr(m_hWnd, GWL_EXSTYLE)); }
+	BOOL ModifyStyle(DWORD remove, DWORD add, UINT flags = 0);
+	BOOL ModifyStyleEx(DWORD remove, DWORD add, UINT flags = 0);
+	int GetDlgCtrlID() const { return ::GetDlgCtrlID(m_hWnd); }
+	CWnd *GetDlgItem(int id) const { return FromHandle(::GetDlgItem(m_hWnd, id)); }
+	void GetDlgItem(int id, HWND *hwnd) const { *hwnd = ::GetDlgItem(m_hWnd, id); }
+	CWnd *GetParent() const { return FromHandle(::GetParent(m_hWnd)); }
+	CWnd *GetNextWindow(UINT flag = GW_HWNDNEXT) const { return GetWindow(flag); }
+	CWnd *GetWindow(UINT flag) const { return FromHandle(::GetWindow(m_hWnd, flag)); }
+	CWnd *GetTopWindow() const { return GetWindow(GW_CHILD); }
+	CFrameWnd *GetParentFrame() const;
+	CFrameWnd *GetTopLevelFrame() const;
+	CWnd *GetTopLevelParent() const;
+	BOOL IsChild(const CWnd *child) const { return ::IsChild(m_hWnd, child->m_hWnd); }
+
+	int GetWindowText(TCHAR *buffer, int size) const { return ::GetWindowText(m_hWnd, buffer, size); }
+	void GetWindowText(CString &str) const;
+	int GetWindowTextLength() const;
+	void SetWindowText(LPCTSTR text) { ::SetWindowText(m_hWnd, text); }
+	void SetWindowText(const char *nativePath) { ::SetWindowText(m_hWnd, nativePath); }
+	int GetDlgItemText(int id, CString &text) const;
+	int GetDlgItemText(int id, TCHAR *buffer, int size) const { return ::GetWindowText(::GetDlgItem(m_hWnd, id), buffer, size); }
+	void SetDlgItemText(int id, LPCTSTR text) { ::SetWindowText(::GetDlgItem(m_hWnd, id), text); }
+	void SetDlgItemInt(int id, UINT value, BOOL isSigned = TRUE);
+	UINT GetDlgItemInt(int id, BOOL *translated = nullptr, BOOL isSigned = TRUE) const;
+	void CheckDlgButton(int id, UINT check);
+	UINT IsDlgButtonChecked(int id) const;
+	void CheckRadioButton(int first, int last, int checked);
+	LRESULT SendDlgItemMessage(int id, UINT message, WPARAM w = 0, LPARAM l = 0) { return ::SendMessage(::GetDlgItem(m_hWnd, id), message, w, l); }
+
+	LRESULT SendMessage(UINT message, WPARAM w = 0, LPARAM l = 0) const { return ::SendMessage(m_hWnd, message, w, l); }
+	BOOL PostMessage(UINT message, WPARAM w = 0, LPARAM l = 0) const { return ::PostMessage(m_hWnd, message, w, l); }
+	BOOL SendNotifyMessage(UINT message, WPARAM w = 0, LPARAM l = 0) { return ::SendNotifyMessage(m_hWnd, message, w, l); }
+	BOOL OpenClipboard() { return ::OpenClipboard(m_hWnd); }
+	void SendMessageToDescendants(UINT message, WPARAM w = 0, LPARAM l = 0, BOOL deep = TRUE, BOOL onlyPermanent = FALSE);
+
+	BOOL ShowWindow(int cmd) { return ::ShowWindow(m_hWnd, cmd); }
+	BOOL IsWindowVisible() const { return ::IsWindowVisible(m_hWnd); }
+	BOOL IsWindowEnabled() const { return ::IsWindowEnabled(m_hWnd); }
+	BOOL EnableWindow(BOOL enable = TRUE) { return ::EnableWindow(m_hWnd, enable); }
+	BOOL IsIconic() const { return ::IsIconic(m_hWnd); }
+	BOOL IsZoomed() const { return ::IsZoomed(m_hWnd); }
+	CWnd *SetFocus() { return FromHandle(::SetFocus(m_hWnd)); }
+	static CWnd *GetFocus() { return FromHandle(::GetFocus()); }
+	static CWnd *GetCapture() { return FromHandle(::GetCapture()); }
+	CWnd *SetCapture() { return FromHandle(::SetCapture(m_hWnd)); }
+	static CWnd *GetActiveWindow() { return FromHandle(::GetActiveWindow()); }
+	CWnd *SetActiveWindow();
+	BOOL SetForegroundWindow();
+	void BringWindowToTop();
+	void GetClientRect(RECT *rect) const { ::GetClientRect(m_hWnd, rect); }
+	void GetWindowRect(RECT *rect) const { ::GetWindowRect(m_hWnd, rect); }
+	void ClientToScreen(POINT *pt) const { ::ClientToScreen(m_hWnd, pt); }
+	void ClientToScreen(RECT *r) const { ::MapWindowPoints(m_hWnd, nullptr, reinterpret_cast<POINT *>(r), 2); }
+	void ScreenToClient(POINT *pt) const { ::ScreenToClient(m_hWnd, pt); }
+	void ScreenToClient(RECT *r) const { ::MapWindowPoints(nullptr, m_hWnd, reinterpret_cast<POINT *>(r), 2); }
+	void MapWindowPoints(CWnd *to, RECT *r) const { ::MapWindowPoints(m_hWnd, to->GetSafeHwnd(), reinterpret_cast<POINT *>(r), 2); }
+	void MapWindowPoints(CWnd *to, POINT *p, UINT n) const { ::MapWindowPoints(m_hWnd, to->GetSafeHwnd(), p, n); }
+	BOOL SetWindowPos(const CWnd *after, int x, int y, int cx, int cy, UINT flags) { return ::SetWindowPos(m_hWnd, after ? after->m_hWnd : nullptr, x, y, cx, cy, flags); }
+	void MoveWindow(int x, int y, int cx, int cy, BOOL repaint = TRUE) { ::MoveWindow(m_hWnd, x, y, cx, cy, repaint); }
+	void MoveWindow(const RECT *r, BOOL repaint = TRUE) { MoveWindow(r->left, r->top, r->right - r->left, r->bottom - r->top, repaint); }
+	BOOL GetWindowPlacement(WINDOWPLACEMENT *p) const { return ::GetWindowPlacement(m_hWnd, p); }
+	BOOL SetWindowPlacement(const WINDOWPLACEMENT *p) { return ::SetWindowPlacement(m_hWnd, p); }
+	void CenterWindow(CWnd *other = nullptr);
+
+	void Invalidate(BOOL erase = TRUE) { ::InvalidateRect(m_hWnd, nullptr, erase); }
+	void InvalidateRect(const RECT *rect, BOOL erase = TRUE) { ::InvalidateRect(m_hWnd, rect, erase); }
+	void UpdateWindow() { ::UpdateWindow(m_hWnd); }
+	BOOL RedrawWindow(const RECT *rect = nullptr, CRgn * = nullptr, UINT = RDW_INVALIDATE | RDW_UPDATENOW | RDW_ERASE) { InvalidateRect(rect); return TRUE; }
+	void SetRedraw(BOOL redraw = TRUE);
+	void ScrollWindow(int dx, int dy, const RECT *rect = nullptr, const RECT *clip = nullptr);
+	CWnd *SetParent(CWnd *parent) { return FromHandle(::SetParent(m_hWnd, parent->GetSafeHwnd())); }
+	CDC *GetWindowDC() { return CDC::FromHandle(::GetWindowDC(m_hWnd)); }
+	CDC *GetDC() { return CDC::FromHandle(::GetDC(m_hWnd)); }
+	int ReleaseDC(CDC *dc) { return ::ReleaseDC(m_hWnd, dc->m_hDC); }
+	CDC *BeginPaint(PAINTSTRUCT *ps);
+	void EndPaint(PAINTSTRUCT *ps);
+	void NotifyWinEvent(DWORD event, LONG object, LONG child) { ::NotifyWinEvent(event, m_hWnd, object, child); }
+	void SetFont(CFont *font, BOOL redraw = TRUE);
+	CFont *GetFont() const;
+	HICON SetIcon(HICON icon, BOOL big);
+
+	UINT_PTR SetTimer(UINT_PTR id, UINT elapse, TIMERPROC proc = nullptr) { return ::SetTimer(m_hWnd, id, elapse, proc); }
+	BOOL KillTimer(UINT_PTR id) { return ::KillTimer(m_hWnd, id); }
+	CMenu *GetMenu() const;
+	BOOL SetMenu(CMenu *menu);
+	void DrawMenuBar() { ::DrawMenuBar(m_hWnd); }
+	int MessageBox(LPCTSTR text, LPCTSTR caption = nullptr, UINT type = MB_OK) { return ::MessageBox(m_hWnd, text, caption, type); }
+	void DragAcceptFiles(BOOL accept = TRUE);
+
+	int GetScrollPos(int bar) const { return ::GetScrollPos(m_hWnd, bar); }
+	int SetScrollPos(int bar, int pos, BOOL redraw = TRUE);
+	void SetScrollRange(int bar, int min, int max, BOOL redraw = TRUE);
+	void GetScrollRange(int bar, int *min, int *max) const;
+	BOOL GetScrollInfo(int bar, SCROLLINFO *info, UINT mask = SIF_ALL);
+	BOOL SetScrollInfo(int bar, SCROLLINFO *info, BOOL redraw = TRUE);
+	int GetScrollLimit(int bar);
+	void ShowScrollBar(UINT bar, BOOL show = TRUE);
+	void EnableScrollBarCtrl(int bar, BOOL enable = TRUE) { ShowScrollBar(static_cast<UINT>(bar), enable); }
+	virtual CScrollBar *GetScrollBarCtrl(int) const { return nullptr; }
+
+	BOOL EnableToolTips(BOOL = TRUE) { return TRUE; }
+	void CancelToolTips() {}
+	virtual INT_PTR OnToolHitTest(CPoint, TOOLINFO *) const { return -1; }
+	BOOL UpdateData(BOOL saveAndValidate = TRUE);
+	virtual void ResizeDynamicLayout() {}
+	CMFCDynamicLayout *GetDynamicLayout() { return nullptr; }
+	void OnGetMinMaxInfo(MINMAXINFO *) { Default(); }
+	virtual void DoDataExchange(CDataExchange *) {}
+	virtual BOOL OnGesturePan(CPoint, CPoint) { return FALSE; }
+	virtual BOOL OnGestureZoom(CPoint, long) { return FALSE; }
+	BOOL SetGestureConfig(void *) { return TRUE; }
+
+	virtual BOOL PreTranslateMessage(MSG *) { return FALSE; }
+	virtual LRESULT WindowProc(UINT message, WPARAM wParam, LPARAM lParam);
+	virtual LRESULT DefWindowProc(UINT message, WPARAM wParam, LPARAM lParam);
+	virtual BOOL OnCommand(WPARAM wParam, LPARAM lParam);
+	virtual BOOL OnNotify(WPARAM wParam, LPARAM lParam, LRESULT *result);
+
+	// Standard behaviour of the message handlers
+	LRESULT Default();
+	int OnCreate(LPCREATESTRUCT) { return static_cast<int>(Default()); }
+	void OnDestroy() { Default(); }
+	void OnClose() { Default(); }
+	void OnSize(UINT, int, int) { Default(); }
+	void OnPaint() { Default(); }
+	BOOL OnEraseBkgnd(CDC *) { return Default() != 0; }
+	void OnTimer(UINT_PTR) { Default(); }
+	void OnSetFocus(CWnd *) { Default(); }
+	void OnKillFocus(CWnd *) { Default(); }
+	void OnShowWindow(BOOL, UINT) { Default(); }
+	void OnActivate(UINT, CWnd *, BOOL) { Default(); }
+	void OnActivateApp(BOOL, DWORD) { Default(); }
+	void OnChar(UINT, UINT, UINT) { Default(); }
+	void OnKeyDown(UINT, UINT, UINT) { Default(); }
+	void OnKeyUp(UINT, UINT, UINT) { Default(); }
+	UINT OnGetDlgCode() { return static_cast<UINT>(Default()); }
+	void OnMouseMove(UINT, CPoint) { Default(); }
+	void OnLButtonDown(UINT, CPoint) { Default(); }
+	void OnLButtonUp(UINT, CPoint) { Default(); }
+	void OnLButtonDblClk(UINT, CPoint) { Default(); }
+	void OnRButtonDown(UINT, CPoint) { Default(); }
+	void OnRButtonUp(UINT, CPoint) { Default(); }
+	void OnRButtonDblClk(UINT, CPoint) { Default(); }
+	void OnMButtonDown(UINT, CPoint) { Default(); }
+	void OnMButtonUp(UINT, CPoint) { Default(); }
+	void OnXButtonUp(UINT, UINT, CPoint) { Default(); }
+	BOOL OnMouseWheel(UINT, short, CPoint) { return Default() != 0; }
+	void OnMouseHWheel(UINT, short, CPoint) { Default(); }
+	void OnMouseLeave() { Default(); }
+	void OnContextMenu(CWnd *, CPoint) { Default(); }
+	BOOL OnSetCursor(CWnd *, UINT, UINT) { return Default() != 0; }
+	void OnHScroll(UINT, UINT, CScrollBar *) { Default(); }
+	void OnVScroll(UINT, UINT, CScrollBar *) { Default(); }
+	void OnSysCommand(UINT, LPARAM) { Default(); }
+	BOOL OnQueryEndSession() { return TRUE; }
+	BOOL OnDeviceChange(UINT, DWORD_PTR) { return TRUE; }
+	void OnDropFiles(HDROP) { Default(); }
+	BOOL OnNcActivate(BOOL) { return TRUE; }
+	void OnNcPaint() {}
+	LRESULT OnNcHitTest(CPoint) { return HTCLIENT; }
+	void OnNcCalcSize(BOOL, NCCALCSIZE_PARAMS *) {}
+	void OnNcMouseMove(UINT, CPoint) {}
+	void OnNcLButtonDown(UINT, CPoint) {}
+	void OnNcLButtonUp(UINT, CPoint) {}
+	void OnNcLButtonDblClk(UINT, CPoint) {}
+
+protected:
+	static const AFX_MSGMAP *GetThisMessageMap();
+	const AFX_MSGMAP *GetMessageMap() const override;
+};
+
+////////////////////////////////////////////////////////////////////////////////
+// Controls
+
+class CStatic : public CWnd { public: BOOL Create(LPCTSTR text, DWORD style, const RECT &rect, CWnd *parent, UINT id = 0xFFFF) { return CWnd::Create(L"Static", text, style, rect, parent, id); } };
+class CButton : public CWnd
+{
+public:
+	BOOL Create(LPCTSTR text, DWORD style, const RECT &rect, CWnd *parent, UINT id) { return CWnd::Create(L"Button", text, style, rect, parent, id); }
+	int GetCheck() const;
+	void SetCheck(int check);
+	virtual void DrawItem(LPDRAWITEMSTRUCT) {}
+	void SetButtonStyle(UINT, BOOL = TRUE) {}
+};
 
 class CEdit : public CWnd
 {
 public:
+	BOOL Create(DWORD style, const RECT &rect, CWnd *parent, UINT id) { return CWnd::Create(L"Edit", nullptr, style, rect, parent, id); }
 	void GetSel(int &start, int &end) const;
+	void SetSel(int start, int end, BOOL noScroll = FALSE);
 	void ReplaceSel(const TCHAR *text, BOOL canUndo = FALSE);
 	UINT GetLimitText() const;
+	void SetLimitText(UINT size);
+	void LimitText(UINT size = 0) { SetLimitText(size); }
+	BOOL SetReadOnly(BOOL readOnly = TRUE);
+	void SetCueBanner(LPCTSTR text, BOOL whenFocused = FALSE);
 };
+
+class CComboBox : public CWnd
+{
+public:
+	BOOL Create(DWORD style, const RECT &rect, CWnd *parent, UINT id) { return CWnd::Create(L"ComboBox", nullptr, style, rect, parent, id); }
+	int InitStorage(int, UINT) { return 0; }
+	int AddString(LPCTSTR text);
+	int InsertString(int index, LPCTSTR text);
+	int DeleteString(UINT index);
+	void ResetContent();
+	int GetCount() const;
+	int GetCurSel() const;
+	int SetCurSel(int index);
+	DWORD_PTR GetItemData(int index) const;
+	int SetItemData(int index, DWORD_PTR data);
+	void GetLBText(int index, CString &text) const;
+	int FindString(int start, LPCTSTR text) const;
+	int FindStringExact(int start, LPCTSTR text) const;
+	int SetDroppedWidth(UINT) { return 0; }
+	BOOL GetDroppedState() const;
+};
+
+class CComboBoxEx : public CComboBox { };
+class CListBox : public CWnd
+{
+public:
+	int AddString(LPCTSTR text);
+	void ResetContent();
+	int GetCount() const;
+	int GetCurSel() const;
+	int SetCurSel(int index);
+	int SetSel(int index, BOOL select = TRUE);
+	int GetSel(int index) const;
+	DWORD_PTR GetItemData(int index) const;
+	int SetItemData(int index, DWORD_PTR data);
+	void *GetItemDataPtr(int index) const { return reinterpret_cast<void *>(GetItemData(index)); }
+	int SetItemDataPtr(int index, void *data) { return SetItemData(index, reinterpret_cast<DWORD_PTR>(data)); }
+	int GetItemRect(int index, RECT *rect) const;
+};
+class CCheckListBox : public CListBox { public: void SetCheck(int index, int check); int GetCheck(int index) const; };
+
+class CScrollBar : public CWnd { };
+class CSpinButtonCtrl : public CWnd
+{
+public:
+	BOOL Create(DWORD style, const RECT &rect, CWnd *parent, UINT id) { return CWnd::Create(L"msctls_updown32", nullptr, style, rect, parent, id); }
+	int GetPos() const; int GetPos32(BOOL *error = nullptr) const;
+	int SetPos(int pos); int SetPos32(int pos);
+	void SetRange(short low, short high); void SetRange32(int low, int high);
+	CWnd *SetBuddy(CWnd *buddy);
+};
+class CSliderCtrl : public CWnd
+{
+public:
+	int GetPos() const;
+	void SetPos(int pos);
+	void SetRange(int min, int max, BOOL redraw = FALSE);
+	void SetTicFreq(int freq);
+	int SetPageSize(int size); int SetLineSize(int size);
+};
+class CProgressCtrl : public CWnd { public: void SetRange32(int low, int high); int SetPos(int pos); };
+class CHotKeyCtrl : public CWnd { public: static CString GetKeyName(UINT vk, BOOL extended); };
+class CToolTipCtrl : public CWnd
+{
+public:
+	virtual BOOL Create(CWnd *parent, DWORD style = 0);
+	BOOL AddTool(CWnd *wnd, LPCTSTR text = nullptr, const RECT *rect = nullptr, UINT_PTR id = 0);
+	void SetMaxTipWidth(int) {}
+	void Activate(BOOL) {}
+	void Pop();
+	void UpdateTipText(LPCTSTR text, CWnd *wnd, UINT_PTR id = 0);
+	BOOL SendMessage(UINT message, WPARAM w = 0, LPARAM l = 0) { return static_cast<BOOL>(CWnd::SendMessage(message, w, l)); }
+};
+class CTabCtrl : public CWnd
+{
+public:
+	virtual BOOL Create(DWORD style, const RECT &rect, CWnd *parent, UINT id);
+	int GetItemCount() const;
+	int GetCurSel() const;
+	int SetCurSel(int index);
+	BOOL GetItem(int index, TCITEM *item) const;
+	LONG InsertItem(int index, TCITEM *item);
+	BOOL DeleteItem(int index);
+	BOOL DeleteAllItems();
+	BOOL GetItemRect(int index, RECT *rect) const;
+	CImageList *SetImageList(CImageList *list);
+	void AdjustRect(BOOL larger, RECT *rect);
+};
+class CListCtrl : public CWnd
+{
+public:
+	int InsertColumn(int index, LPCTSTR text, int format = 0, int width = -1, int subItem = -1);
+	BOOL SetColumnWidth(int index, int width);
+	int GetColumnWidth(int index) const;
+	DWORD GetExtendedStyle() const;
+	DWORD SetExtendedStyle(DWORD style);
+	int GetItemCount() const;
+	DWORD_PTR GetItemData(int index) const;
+	BOOL SetItemData(int index, DWORD_PTR data);
+	int InsertItem(int index, LPCTSTR text, int image = -1);
+	BOOL SetItemText(int index, int subItem, LPCTSTR text);
+	CString GetItemText(int index, int subItem) const;
+	BOOL DeleteAllItems();
+	POSITION GetFirstSelectedItemPosition() const;
+	int GetNextItem(int item, int flags) const;
+	int GetNextSelectedItem(POSITION &pos) const;
+	int GetSelectionMark() const;
+};
+#define ListView_EnableGroupView(hwnd, enable) (0)
+class CMFCListCtrl : public CListCtrl { public: virtual COLORREF OnGetCellTextColor(int, int) { return ::GetSysColor(COLOR_WINDOWTEXT); } virtual COLORREF OnGetCellBkColor(int, int) { return ::GetSysColor(COLOR_WINDOW); } };
+class CTreeCtrl : public CWnd { public: HTREEITEM GetSelectedItem() const; HTREEITEM GetNextItem(HTREEITEM item, UINT code) const; HTREEITEM GetFirstVisibleItem() const; BOOL SelectItem(HTREEITEM item); BOOL GetItemRect(HTREEITEM item, RECT *rect, BOOL textOnly) const; };
+class CToolBarCtrl : public CWnd
+{
+public:
+	virtual BOOL Create(DWORD style, const RECT &rect, CWnd *parent, UINT id);
+	BOOL AddButtons(int count, TBBUTTON *buttons);
+	int GetButtonCount() const;
+	BOOL SetState(int id, UINT state); int GetState(int id) const;
+	BOOL CheckButton(int id, BOOL check = TRUE);
+	BOOL EnableButton(int id, BOOL enable = TRUE);
+	BOOL HideButton(int id, BOOL hide = TRUE);
+	BOOL SetButtonSize(CSize size); BOOL SetBitmapSize(CSize size);
+	void SetButtonStructSize(int) {}
+	void AutoSize() {}
+	CImageList *SetImageList(CImageList *list); CImageList *SetDisabledImageList(CImageList *list);
+	DWORD GetExtendedStyle() const { return 0; }
+	DWORD SetExtendedStyle(DWORD) { return 0; }
+	BOOL GetItemRect(int index, RECT *rect) const;
+	BOOL GetRect(int id, RECT *rect) const;
+	int CommandToIndex(UINT id) const;
+};
+
+////////////////////////////////////////////////////////////////////////////////
+// Dialogs
+
+struct MoveSettings { int x = 0, y = 0; };
+struct SizeSettings { int cx = 0, cy = 0; };
+class CMFCDynamicLayout : public CObject
+{
+public:
+	using MoveSettings = ::MoveSettings;
+	using SizeSettings = ::SizeSettings;
+	static MoveSettings MoveNone() { return {}; }
+	static MoveSettings MoveHorizontal(int r) { return {r, 0}; }
+	static MoveSettings MoveVertical(int r) { return {0, r}; }
+	static MoveSettings MoveHorizontalAndVertical(int x, int y) { return {x, y}; }
+	static SizeSettings SizeNone() { return {}; }
+	static SizeSettings SizeHorizontal(int r) { return {r, 0}; }
+	static SizeSettings SizeVertical(int r) { return {0, r}; }
+	static SizeSettings SizeHorizontalAndVertical(int x, int y) { return {x, y}; }
+	BOOL AddItem(HWND, MoveSettings, SizeSettings) { return TRUE; }
+};
+class CMFCDynamicLayoutData { };
 
 class CDialog : public CWnd
 {
 public:
-	explicit CDialog(UINT id, CWnd *parent = nullptr) : m_templateID{id}, m_parentWnd{parent} {}
+	CDialog() = default;
+	explicit CDialog(UINT id, CWnd *parent = nullptr) : m_templateID{id}, m_pParentWnd{parent} {}
+	explicit CDialog(LPCTSTR id, CWnd *parent = nullptr) : m_templateID{static_cast<UINT>(reinterpret_cast<uintptr_t>(id))}, m_pParentWnd{parent} {}
 	~CDialog() override;
 
-	BOOL Create();  // Modeless
+	BOOL Create(UINT id, CWnd *parent = nullptr);  // Modeless
 	virtual INT_PTR DoModal();
 	void EndDialog(int result);
-
-	LRESULT DefWindowProc(UINT message, WPARAM wParam, LPARAM lParam) override;
-
-protected:
-	virtual BOOL OnInitDialog() { return TRUE; }
-	virtual void OnOK() { EndDialog(IDOK); }
+	void GotoDlgCtrl(CWnd *ctrl) { ctrl->SetFocus(); }
+	void NextDlgCtrl() const;
+	void MapDialogRect(RECT *rect) const;
+	virtual BOOL OnInitDialog();
+	virtual void OnOK() { if(UpdateData(TRUE)) EndDialog(IDOK); }
 	virtual void OnCancel() { EndDialog(IDCANCEL); }
 
-private:
-	UINT m_templateID;
-	CWnd *m_parentWnd;
+	BOOL OnCommand(WPARAM wParam, LPARAM lParam) override;
+
+protected:
+	UINT m_templateID = 0;
+	CWnd *m_pParentWnd = nullptr;
 };
+class CPropertyPage : public CDialog { public: explicit CPropertyPage(UINT id) : CDialog{id} {} virtual BOOL OnSetActive() { return TRUE; } virtual BOOL OnKillActive() { return TRUE; } virtual BOOL OnApply() { return TRUE; } void SetModified(BOOL = TRUE) {} };
+class CPropertySheet : public CWnd { public: CPropertySheet(LPCTSTR caption, CWnd *parent = nullptr, UINT page = 0); void AddPage(CPropertyPage *page); virtual BOOL OnInitDialog() { return TRUE; } virtual INT_PTR DoModal(); };
+
+////////////////////////////////////////////////////////////////////////////////
+// Control bars
+
+struct AFX_SIZEPARENTPARAMS { RECT rect; };
+class CControlBar : public CWnd
+{
+public:
+	DWORD GetBarStyle() const { return m_dwStyle; }
+	virtual void SetBarStyle(DWORD style) { m_dwStyle = style; }
+	void EnableDocking(DWORD) {}
+	BOOL IsFloating() const { return FALSE; }
+	BOOL IsVisible() const { return IsWindowVisible(); }
+	virtual CSize CalcFixedLayout(BOOL stretch, BOOL horz);
+	virtual CSize CalcDynamicLayout(int length, DWORD mode);
+	virtual void DelayShow(BOOL show) { ShowWindow(show ? SW_SHOW : SW_HIDE); }
+	virtual void OnUpdateCmdUI(CFrameWnd *, BOOL) {}
+	CFrameWnd *GetDockingFrame() const { return GetParentFrame(); }
+protected:
+	DWORD m_dwStyle = 0;
+};
+#define LM_STRETCH 1
+#define LM_HORZ 2
+#define LM_MRUWIDTH 4
+#define LM_HORZDOCK 8
+#define LM_VERTDOCK 16
+#define LM_LENGTHY 32
+#define LM_COMMIT 64
+class CToolBar : public CControlBar
+{
+public:
+	virtual BOOL Create(CWnd *parent, DWORD style = WS_CHILD | WS_VISIBLE | CBRS_TOP, UINT id = 0xE800);
+	virtual BOOL CreateEx(CWnd *parent, DWORD ctrlStyle = TBSTYLE_FLAT, DWORD style = WS_CHILD | WS_VISIBLE | CBRS_ALIGN_TOP, CRect borders = {}, UINT id = 0xE800);
+	BOOL SetButtons(const UINT *ids, int count);
+	void SetButtonInfo(int index, UINT id, UINT style, int image);
+	void GetButtonInfo(int index, UINT &id, UINT &style, int &image) const;
+	UINT GetButtonStyle(int index) const; void SetButtonStyle(int index, UINT style);
+	UINT GetItemID(int index) const;
+	int CommandToIndex(UINT id) const;
+	void GetItemRect(int index, RECT *rect) const;
+	void SetSizes(SIZE button, SIZE image);
+	void SetHeight(int height);
+	CToolBarCtrl &GetToolBarCtrl() const { return reinterpret_cast<CToolBarCtrl &>(const_cast<CToolBar &>(*this)); }
+};
+class CStatusBar : public CControlBar
+{
+public:
+	virtual BOOL Create(CWnd *parent, DWORD style = WS_CHILD | WS_VISIBLE | CBRS_BOTTOM, UINT id = 0xE801);
+	BOOL SetIndicators(const UINT *ids, int count);
+	void SetPaneInfo(int index, UINT id, UINT style, int width);
+	int CommandToIndex(UINT id) const;
+	CString GetPaneText(int index) const;
+	BOOL SetPaneText(int index, LPCTSTR text, BOOL update = TRUE);
+	void OnUpdateCmdUI(CFrameWnd *frame, BOOL disable) override;
+};
+class CDialogBar : public CControlBar { public: virtual BOOL Create(CWnd *parent, UINT id, UINT style, UINT barID); LRESULT HandleInitDialog(WPARAM, LPARAM) { return Default(); } CSize m_sizeDefault; };
+
+////////////////////////////////////////////////////////////////////////////////
+// Frames, documents, views
+
+class CFrameWnd : public CWnd
+{
+public:
+	static const CRuntimeClass classCFrameWnd;
+	CRuntimeClass *GetRuntimeClass() const override { return const_cast<CRuntimeClass *>(&classCFrameWnd); }
+	static const RECT rectDefault;
+	virtual BOOL LoadFrame(UINT id, DWORD style = WS_OVERLAPPEDWINDOW, CWnd *parent = nullptr, CCreateContext *context = nullptr);
+	virtual void RecalcLayout(BOOL notify = TRUE);
+	virtual void ActivateFrame(int cmdShow = -1);
+	virtual CDocument *GetActiveDocument();
+	virtual void OnUpdateFrameTitle(BOOL addToTitle);
+	virtual BOOL OnCreateClient(LPCREATESTRUCT, CCreateContext *) { return TRUE; }
+	virtual CWnd *GetMessageBar() { return nullptr; }
+	void UpdateFrameTitleForDocument(LPCTSTR docName);
+	CView *GetActiveView() const { return m_activeView; }
+	void SetActiveView(CView *view, BOOL notify = TRUE);
+	CWnd *CreateView(CCreateContext *context, UINT id = 0xE900);
+	void InitialUpdateFrame(CDocument *doc, BOOL makeVisible);
+	void EnableDocking(DWORD) {}
+	void DockControlBar(CControlBar *, UINT = 0, const RECT * = nullptr) {}
+	void FloatControlBar(CControlBar *, CPoint, DWORD = 0) {}
+	void ShowControlBar(CControlBar *bar, BOOL show, BOOL) { bar->DelayShow(show); }
+	void AddControlBar(CControlBar *) {}
+	void RemoveControlBar(CControlBar *) {}
+	BOOL OnBarCheck(UINT id);
+	void OnUpdateControlBarMenu(CCmdUI *ui);
+	void LoadBarState(LPCTSTR) {}
+	void SaveBarState(LPCTSTR) const {}
+	LPCTSTR GetTitle() const { return m_strTitle; }
+	void SetTitle(LPCTSTR title) { m_strTitle = title; }
+	BOOL IsTracking() const { return FALSE; }
+	BOOL OnCmdMsg(UINT id, int code, void *extra, AFX_CMDHANDLERINFO *info) override;
+	LRESULT DefWindowProc(UINT message, WPARAM wParam, LPARAM lParam) override;
+	void PostNcDestroy() override { delete this; }
+	BOOL m_bAutoMenuEnable = TRUE;
+	int m_nWindow = 0;
+	CString m_strTitle;
+protected:
+	void OnUpdateBarCheck(CCmdUI *ui) { OnUpdateControlBarMenu(ui); }
+	CView *m_activeView = nullptr;
+	DECLARE_MESSAGE_MAP()
+};
+
+class CMDIChildWnd;
+class CMDIFrameWnd : public CFrameWnd
+{
+public:
+	static const CRuntimeClass classCMDIFrameWnd;
+	HWND m_hWndMDIClient = nullptr;
+	CMDIChildWnd *MDIGetActive(BOOL *maximized = nullptr) const;
+	void MDIActivate(CWnd *child);
+	void MDIMaximize(CWnd *child); void MDIRestore(CWnd *child);
+	void MDINext(); void MDIPrev();
+	BOOL OnCmdMsg(UINT id, int code, void *extra, AFX_CMDHANDLERINFO *info) override;
+	CMenu *GetWindowMenuPopup(HMENU) { return nullptr; }
+protected:
+	void OnWindowCascade();
+	void OnWindowTile();
+	void OnUpdateWindowMenu(CCmdUI *ui);
+	DECLARE_MESSAGE_MAP()
+};
+class CMDIChildWnd : public CFrameWnd
+{
+public:
+	static const CRuntimeClass classCMDIChildWnd;
+	void MDIActivate(); void MDIMaximize(); void MDIRestore(); void MDIDestroy();
+	CMDIFrameWnd *GetMDIFrame();
+	void OnMDIActivate(BOOL, CWnd *, CWnd *) { Default(); }
+};
+class CSplitterWnd : public CWnd
+{
+public:
+	BOOL CreateStatic(CWnd *parent, int rows, int cols, DWORD style = WS_CHILD | WS_VISIBLE, UINT id = 0xE900);
+	virtual BOOL CreateView(int row, int col, CRuntimeClass *viewClass, SIZE size, CCreateContext *context);
+	virtual void DeleteView(int row, int col);
+	CWnd *GetPane(int row, int col) const;
+	int IdFromRowCol(int row, int col) const { return 0xE900 + row * 16 + col; }
+	void SetRowInfo(int row, int ideal, int min); void GetRowInfo(int row, int &cur, int &min) const;
+	virtual void RecalcLayout();
+	virtual void SetActivePane(int row, int col, CWnd *wnd = nullptr);
+	int m_cySplitter = 7, m_cySplitterGap = 7, m_cxSplitter = 7, m_cxSplitterGap = 7;
+};
+
+class CDocTemplate;
+class CDocument : public CCmdTarget
+{
+public:
+	static const CRuntimeClass classCDocument;
+	CRuntimeClass *GetRuntimeClass() const override { return const_cast<CRuntimeClass *>(&classCDocument); }
+	~CDocument() override;
+	const CString &GetTitle() const { return m_strTitle; }
+	virtual void SetTitle(LPCTSTR title);
+	const CString &GetPathName() const { return m_strPathName; }
+	virtual void SetPathName(LPCTSTR path, BOOL addToMRU = TRUE);
+	CDocTemplate *GetDocTemplate() const { return m_docTemplate; }
+	virtual BOOL IsModified() { return m_bModified; }
+	virtual void SetModifiedFlag(BOOL modified = TRUE) { m_bModified = modified; }
+	virtual BOOL OnNewDocument() { return TRUE; }
+	virtual BOOL OnOpenDocument(LPCTSTR) { return FALSE; }
+	virtual BOOL OnSaveDocument(LPCTSTR) { return FALSE; }
+	virtual BOOL DoSave(LPCTSTR, BOOL = TRUE) { return FALSE; }
+	virtual BOOL DoFileSave();
+	virtual void OnCloseDocument();
+	virtual void DeleteContents() {}
+	virtual BOOL SaveModified();
+	virtual BOOL CanCloseFrame(CFrameWnd *frame);
+	virtual void ReportSaveLoadException(LPCTSTR, CException *, BOOL, UINT) {}
+	virtual void OnChangedViewList() {}
+	virtual void PreCloseFrame(CFrameWnd *) {}
+	void AddView(CView *view); void RemoveView(CView *view);
+	POSITION GetFirstViewPosition() const;
+	CView *GetNextView(POSITION &pos) const;
+	void UpdateAllViews(CView *sender, LPARAM hint = 0, CObject *object = nullptr);
+	void UpdateFrameCounts();
+	void SendInitialUpdate();
+	void OnFileClose();
+	void OnFileSave() { DoFileSave(); }
+	void OnFileSaveAs() { DoSave(nullptr); }
+	BOOL m_bAutoDelete = TRUE;
+protected:
+	CString m_strTitle, m_strPathName;
+	BOOL m_bModified = FALSE, m_bEmbedded = FALSE;
+	CDocTemplate *m_docTemplate = nullptr;
+	std::vector<CView *> m_views;
+	friend class CDocTemplate;
+	friend class CMultiDocTemplate;
+	DECLARE_MESSAGE_MAP()
+};
+
+class CView : public CWnd
+{
+public:
+	static const CRuntimeClass classCView;
+	CRuntimeClass *GetRuntimeClass() const override { return const_cast<CRuntimeClass *>(&classCView); }
+	~CView() override;
+	CDocument *GetDocument() const { return m_pDocument; }
+	virtual void OnInitialUpdate() { OnUpdate(nullptr, 0, nullptr); }
+	virtual void OnUpdate(CView *, LPARAM, CObject *) { Invalidate(); }
+	virtual void OnDraw(CDC *dc) = 0;
+	virtual void OnPrepareDC(CDC *, CPrintInfo * = nullptr) {}
+	virtual void OnActivateView(BOOL activate, CView *, CView *) { if(activate) SetFocus(); }
+	virtual void OnActivateFrame(UINT, CFrameWnd *) {}
+	virtual BOOL OnScroll(UINT, UINT, BOOL = TRUE) { return FALSE; }
+	virtual BOOL OnScrollBy(CSize, BOOL = TRUE) { return FALSE; }
+	void PostNcDestroy() override { delete this; }
+	BOOL OnCmdMsg(UINT id, int code, void *extra, AFX_CMDHANDLERINFO *info) override;
+	LRESULT DefWindowProc(UINT message, WPARAM wParam, LPARAM lParam) override;
+	CDocument *m_pDocument = nullptr;
+};
+class CScrollView : public CView
+{
+public:
+	static const CRuntimeClass classCScrollView;
+	static const SIZE sizeDefault;
+	void SetScrollSizes(int mapMode, SIZE total, const SIZE &page = sizeDefault, const SIZE &line = sizeDefault);
+	void GetDeviceScrollSizes(int &mapMode, SIZE &total, SIZE &page, SIZE &line) const;
+	CPoint GetScrollPosition() const;
+	CPoint GetDeviceScrollPosition() const { return GetScrollPosition(); }
+	void ScrollToPosition(POINT pt);
+	CSize GetTotalSize() const { return m_totalDev; }
+	BOOL OnScroll(UINT code, UINT pos, BOOL doScroll = TRUE) override;
+	BOOL OnScrollBy(CSize scroll, BOOL doScroll = TRUE) override;
+	BOOL DoMouseWheel(UINT flags, short delta, CPoint pt);
+	LRESULT DefWindowProc(UINT message, WPARAM wParam, LPARAM lParam) override;
+	void UpdateBars();
+protected:
+	int m_nMapMode = MM_NONE;
+	SIZE m_totalDev{}, m_pageDev{}, m_lineDev{};
+	BOOL m_bCenter = FALSE, m_bInsideUpdate = FALSE;
+	SIZE m_totalLog{};
+};
+class CFormView : public CScrollView { public: explicit CFormView(UINT id) : m_templateID{id} {} void OnDraw(CDC *) override {} protected: UINT m_templateID; };
+
+class CDocTemplate : public CCmdTarget
+{
+public:
+	CDocTemplate(UINT id, CRuntimeClass *doc, CRuntimeClass *frame, CRuntimeClass *view) : m_nIDResource{id}, m_pDocClass{doc}, m_pFrameClass{frame}, m_pViewClass{view} {}
+	virtual void AddDocument(CDocument *doc) { doc->m_docTemplate = this; m_docs.push_back(doc); }
+	virtual void RemoveDocument(CDocument *doc) { doc->m_docTemplate = nullptr; std::erase(m_docs, doc); }
+	virtual CDocument *OpenDocumentFile(LPCTSTR path, BOOL addToMRU, BOOL makeVisible) = 0;
+	virtual CDocument *CreateNewDocument();
+	virtual CFrameWnd *CreateNewFrame(CDocument *doc, CFrameWnd *other);
+	virtual void InitialUpdateFrame(CFrameWnd *frame, CDocument *doc, BOOL makeVisible = TRUE);
+	virtual void SetDefaultTitle(CDocument *) {}
+	enum Confidence { noAttempt, maybeAttemptForeign, maybeAttemptNative, yesAttemptForeign, yesAttemptNative, yesAlreadyOpen };
+	virtual Confidence MatchDocType(LPCTSTR, CDocument *&) { return yesAttemptNative; }
+	virtual POSITION GetFirstDocPosition() const { return nullptr; }
+	virtual CDocument *GetNextDoc(POSITION &) const { return nullptr; }
+	const std::vector<CDocument *> &Documents() const { return m_docs; }
+	CMenu m_menuShared;
+	HMENU m_hMenuShared = nullptr;
+	HACCEL m_hAccelTable = nullptr;
+protected:
+	UINT m_nIDResource;
+	CRuntimeClass *m_pDocClass, *m_pFrameClass, *m_pViewClass;
+	BOOL m_bAutoDelete = TRUE;
+	int m_nUntitledCount = 0;
+	std::vector<CDocument *> m_docs;
+};
+class CMultiDocTemplate : public CDocTemplate
+{
+public:
+	using CDocTemplate::CDocTemplate;
+	CDocument *OpenDocumentFile(LPCTSTR path, BOOL addToMRU = TRUE, BOOL makeVisible = TRUE) override;
+};
+class CDocManager : public CObject
+{
+public:
+	virtual void AddDocTemplate(CDocTemplate *t) { m_templates.push_back(t); }
+	virtual CDocument *OpenDocumentFile(LPCTSTR path, BOOL addToMRU = TRUE);
+	virtual BOOL OnDDECommand(LPTSTR) { return FALSE; }
+	virtual BOOL DoPromptFileName(CString &, UINT, DWORD, BOOL, CDocTemplate *) { return FALSE; }
+	POSITION GetFirstDocTemplatePosition() const;
+	CDocTemplate *GetNextDocTemplate(POSITION &pos) const;
+protected:
+	std::vector<CDocTemplate *> m_templates;
+};
+
+class CCommandLineInfo : public CObject
+{
+public:
+	virtual void ParseParam(const TCHAR *, BOOL, BOOL) {}
+	virtual void ParseParam(const char *, BOOL, BOOL) {}
+	enum { FileNew, FileOpen, FilePrint, FilePrintTo, FileDDE, AppRegister, AppUnregister, RestartByRestartManager, FileNothing = -1 } m_nShellCommand = FileNew;
+	BOOL m_bShowSplash = TRUE, m_bRunEmbedded = FALSE, m_bRunAutomated = FALSE;
+	CString m_strFileName;
+};
+class CWinThread : public CCmdTarget
+{
+public:
+	CWnd *m_pMainWnd = nullptr;
+	DWORD m_nThreadID = 0;
+	virtual BOOL InitInstance() { return TRUE; }
+	virtual int ExitInstance() { return 0; }
+	virtual int Run();
+	virtual BOOL OnIdle(LONG) { return FALSE; }
+	virtual BOOL PreTranslateMessage(MSG *) { return FALSE; }
+	virtual LRESULT ProcessWndProcException(CException *, const MSG *) { return 0; }
+	virtual CWnd *GetMainWnd() { return m_pMainWnd; }
+};
+class CRecentFileList;
+class CMapStringToString
+{
+public:
+	POSITION GetStartPosition() const { return m_map.empty() ? nullptr : reinterpret_cast<POSITION>(uintptr_t(1)); }
+	void GetNextAssoc(POSITION &pos, CString &key, CString &value) const
+	{
+		const auto index = reinterpret_cast<uintptr_t>(pos);
+		const auto it = std::next(m_map.begin(), static_cast<ptrdiff_t>(index - 1));
+		key = it->first;
+		value = it->second;
+		pos = (index < m_map.size()) ? reinterpret_cast<POSITION>(index + 1) : nullptr;
+	}
+	CString &operator[](const CString &key) { return m_map[key]; }
+private:
+	std::map<CString, CString> m_map;
+};
+class CDataRecoveryHandler
+{
+public:
+	CDataRecoveryHandler(DWORD, int) {}
+	virtual ~CDataRecoveryHandler() = default;
+	virtual BOOL Initialize() { return FALSE; }
+	virtual BOOL SaveOpenDocumentList() { return TRUE; }
+	virtual BOOL ReopenPreviousDocuments() { return TRUE; }
+	virtual BOOL ReadOpenDocumentList() { return TRUE; }
+	CString GetRestartIdentifier() const { return L"0"; }
+protected:
+	CMapStringToString m_mapDocNameToAutosaveName;
+};
+class CWinApp : public CWinThread
+{
+public:
+	CWinApp();
+	LPCTSTR m_pszAppName = L"", m_pszProfileName = nullptr, m_pszHelpFilePath = L"", m_pszExeName = L"", m_pszRegistryKey = nullptr;
+	HINSTANCE m_hInstance = nullptr;
+	LPTSTR m_lpCmdLine = nullptr;
+	int m_nCmdShow = SW_SHOW;
+	DWORD m_dwRestartManagerSupportFlags = 0;
+	int m_nAutosaveInterval = 0;
+	CDataRecoveryHandler *m_pDataRecoveryHandler = nullptr;
+	BOOL SupportsRestartManager() const { return FALSE; }
+	BOOL SupportsApplicationRecovery() const { return FALSE; }
+	CDocManager *m_pDocManager = nullptr;
+	void AddDocTemplate(CDocTemplate *t) { if(!m_pDocManager) m_pDocManager = new CDocManager; m_pDocManager->AddDocTemplate(t); }
+	virtual CDocument *OpenDocumentFile(LPCTSTR path, BOOL addToMRU = TRUE) { return m_pDocManager->OpenDocumentFile(path, addToMRU); }
+	virtual void AddToRecentFileList(LPCTSTR) {}
+	void ParseCommandLine(CCommandLineInfo &info);
+	BOOL ProcessShellCommand(CCommandLineInfo &info);
+	HICON LoadIcon(UINT id) const; HICON LoadIcon(LPCTSTR id) const;
+	HCURSOR LoadCursor(UINT id) const; HCURSOR LoadCursor(LPCTSTR id) const { return ::LoadCursor(nullptr, id); }
+	HCURSOR LoadStandardCursor(LPCTSTR id) const { return ::LoadCursor(nullptr, id); }
+	BOOL EnableHtmlHelp() { return TRUE; }
+	void LoadStdProfileSettings(UINT) {}
+	void SetRegistryKey(LPCTSTR) {}
+	void EnableShellOpen() {}
+	void RegisterShellFileTypes(BOOL = FALSE) {}
+	BOOL SaveAllModified();
+	void CloseAllDocuments(BOOL endSession);
+	void HideApplication() {}
+	int DoMessageBox(LPCTSTR text, UINT type, UINT);
+	POSITION GetFirstDocTemplatePosition() const { return m_pDocManager->GetFirstDocTemplatePosition(); }
+	CDocTemplate *GetNextDocTemplate(POSITION &pos) const { return m_pDocManager->GetNextDocTemplate(pos); }
+	void OnFileNew() {}
+	void OnFileOpen() {}
+	virtual CDataRecoveryHandler *GetDataRecoveryHandler() { return nullptr; }
+	virtual UINT GetProfileInt(LPCTSTR, LPCTSTR, int def) { return static_cast<UINT>(def); }
+	virtual BOOL WriteProfileInt(LPCTSTR, LPCTSTR, int) { return FALSE; }
+	virtual CString GetProfileString(LPCTSTR, LPCTSTR, LPCTSTR def = nullptr) { return def; }
+	virtual BOOL WriteProfileString(LPCTSTR, LPCTSTR, LPCTSTR) { return FALSE; }
+	virtual BOOL GetProfileBinary(LPCTSTR, LPCTSTR, BYTE **, UINT *) { return FALSE; }
+	virtual BOOL WriteProfileBinary(LPCTSTR, LPCTSTR, LPBYTE, UINT) { return FALSE; }
+	void OnAppExit();
+	DECLARE_MESSAGE_MAP()
+};
+
+////////////////////////////////////////////////////////////////////////////////
+// Drag and drop, misc
+
+using DROPEFFECT = DWORD;
+class COleDataObject { public: BOOL IsDataAvailable(UINT) const; HGLOBAL GetGlobalData(UINT) const; };
+class COleDropTarget : public CCmdTarget
+{
+public:
+	BOOL Register(CWnd *) { return TRUE; }
+	virtual void Revoke() {}
+	virtual DROPEFFECT OnDragEnter(CWnd *, COleDataObject *, DWORD, CPoint) { return DROPEFFECT_NONE; }
+	virtual DROPEFFECT OnDragOver(CWnd *, COleDataObject *, DWORD, CPoint) { return DROPEFFECT_NONE; }
+	virtual BOOL OnDrop(CWnd *, COleDataObject *, DROPEFFECT, CPoint) { return FALSE; }
+	virtual void OnDragLeave(CWnd *) {}
+};
+
+CWinApp *AfxGetApp();
+CWnd *AfxGetMainWnd();
+HINSTANCE AfxGetInstanceHandle();
+HINSTANCE AfxGetResourceHandle();
+int AfxMessageBox(LPCTSTR text, UINT type = MB_OK, UINT help = 0);
+BOOL AfxOleInit();
+BOOL AfxInitRichEdit2();
+LPCTSTR AfxRegisterWndClass(UINT style, HCURSOR cursor = nullptr, HBRUSH background = nullptr, HICON icon = nullptr);
+
+inline void AfxSetWindowText(HWND hwnd, LPCTSTR text) { ::SetWindowText(hwnd, text); }
+
+void DDX_Control(CDataExchange *dx, int id, CWnd &ctrl);
+void DDX_Check(CDataExchange *dx, int id, int &value);
+void DDX_Text(CDataExchange *dx, int id, CString &value);
+void DDX_Text(CDataExchange *dx, int id, int &value);
+void DDX_Text(CDataExchange *dx, int id, UINT &value);

@@ -1,5 +1,4 @@
 # Native Linux build of the OpenMPT tracker (work in progress).
-# Run "make" in the repository root first, this links the resulting engine library.
 cmake_minimum_required(VERSION 3.20)
 project(openmpt-native CXX)
 
@@ -15,21 +14,50 @@ find_package(PkgConfig REQUIRED)
 pkg_check_modules(CODECS REQUIRED IMPORTED_TARGET zlib libmpg123 ogg vorbis vorbisfile)
 
 get_filename_component(ROOT ${CMAKE_CURRENT_SOURCE_DIR} DIRECTORY)
-set(DIALOGS ${CMAKE_CURRENT_BINARY_DIR}/dialogs.cpp)
-add_custom_command(OUTPUT ${DIALOGS}
-	COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/tools/rc2cpp.py ${ROOT}/mptrack/mptrack.rc ${ROOT}/mptrack/resource.h ${DIALOGS}
-	DEPENDS tools/rc2cpp.py ${ROOT}/mptrack/mptrack.rc ${ROOT}/mptrack/resource.h
+set(RESOURCES ${CMAKE_CURRENT_BINARY_DIR}/resources.cpp)
+file(GLOB_RECURSE RESOURCE_FILES ${ROOT}/mptrack/res/*)
+add_custom_command(OUTPUT ${RESOURCES}
+	COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/tools/rc2cpp.py ${ROOT}/mptrack/mptrack.rc ${ROOT}/mptrack/resource.h ${RESOURCES}
+	DEPENDS tools/rc2cpp.py ${RESOURCE_FILES} ${ROOT}/mptrack/mptrack.rc ${ROOT}/mptrack/resource.h
 	VERBATIM)
 
-# Original, unmodified OpenMPT sources
-set(ORIGINAL ${ROOT}/mptrack/PSRatioCalc.cpp ${ROOT}/mptrack/CDecimalSupport.cpp)
+# The few original files that assume Windows data sizes, see tools/adapt.py. The originals stay as they are.
+set(ADAPTED ${CMAKE_CURRENT_BINARY_DIR}/adapted)
+set(ADAPT ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/adapt.py ${ROOT} ${ADAPTED})
+execute_process(COMMAND ${ADAPT} COMMAND_ERROR_IS_FATAL ANY)
+file(GLOB_RECURSE ADAPTED_SOURCES ${ADAPTED}/*.cpp)
+add_custom_target(adapt COMMAND ${ADAPT} VERBATIM)
 
-add_executable(openmpt-native ${ORIGINAL} ${DIALOGS} app/main.cpp app/DialogBaseNative.cpp mfc/mfcqt.cpp mfc/NativeDialog.cpp)
-set_source_files_properties(${ORIGINAL} app/main.cpp app/DialogBaseNative.cpp PROPERTIES COMPILE_OPTIONS "-include;afxwin.h")
-target_compile_definitions(openmpt-native PRIVATE LIBOPENMPT_BUILD MPT_WITH_ZLIB MPT_WITH_MPG123 MPT_WITH_OGG MPT_WITH_VORBIS MPT_WITH_VORBISFILE)
-target_include_directories(openmpt-native PRIVATE mfc ${ROOT} ${ROOT}/src ${ROOT}/common ${ROOT}/soundlib ${ROOT}/mptrack)
-target_link_libraries(openmpt-native PRIVATE ${ROOT}/bin/libopenmpt.a Qt6::Widgets Qt6::Test PkgConfig::CODECS)
+# Engine, original
+file(GLOB ENGINE ${ROOT}/common/*.cpp ${ROOT}/soundlib/*.cpp ${ROOT}/soundlib/plugins/*.cpp ${ROOT}/soundlib/plugins/dmo/*.cpp
+	${ROOT}/sounddsp/*.cpp ${ROOT}/unarchiver/*.cpp ${ROOT}/misc/*.cpp ${ROOT}/src/openmpt/*/*.cpp ${ROOT}/tracklib/*.cpp)
+
+# User interface, original
+set(TRACKER AppendModule.cpp CDecimalSupport.cpp CImageListEx.cpp CommandSet.cpp DialogBase.cpp Draw_pat.cpp EffectInfo.cpp Globals.cpp HighDPISupport.cpp Image.cpp InputHandler.cpp
+	PatternClipboard.cpp
+	PatternEditorDialogs.cpp PatternFont.cpp PatternGotoDialog.cpp PluginComboBox.cpp PSRatioCalc.cpp ProgressDialog.cpp Reporting.cpp Settings.cpp Mainbar.cpp MidiTransformer.cpp ModDocTemplate.cpp MPTHacks.cpp
+	ModConvert.cpp Modedit.cpp MIDIMapping.cpp PatternFindReplace.cpp MPTrackUtil.cpp EffectVis.cpp
+	StreamEncoderSettings.cpp Undo.cpp View_pat.cpp VstPresets.cpp)
+list(TRANSFORM TRACKER PREPEND ${ROOT}/mptrack/)
+
+set(NATIVE mfc/gdiqt.cpp mfc/mfcqt.cpp mfc/NativeDialog.cpp mfc/trackercompat.cpp mfc/win32qt.cpp)
+
+add_library(engine STATIC ${ENGINE})
+add_library(tracker OBJECT ${TRACKER} ${ADAPTED_SOURCES})
+add_executable(openmpt-native $<TARGET_OBJECTS:tracker> ${RESOURCES} ${NATIVE} app/main.cpp app/AppNative.cpp app/NotPorted.cpp app/PatternTest.cpp)
+target_link_libraries(openmpt-native PRIVATE engine Qt6::Widgets Qt6::Test)
+
+foreach(target engine tracker openmpt-native)
+	add_dependencies(${target} adapt)
+	target_compile_definitions(${target} PRIVATE MODPLUG_TRACKER MPT_WITH_MFC MPT_WITH_ZLIB MPT_WITH_MPG123 MPT_WITH_OGG MPT_WITH_VORBIS MPT_WITH_VORBISFILE)
+	target_include_directories(${target} PRIVATE ${ADAPTED} mfc ${ROOT} ${ROOT}/src ${ROOT}/common ${ROOT}/soundlib ${ROOT}/mptrack ${ROOT}/include ${ROOT}/include/SignalsmithStretch)
+	target_compile_options(${target} PRIVATE -Wno-changes-meaning -fno-strict-aliasing)
+	target_link_libraries(${target} PRIVATE PkgConfig::CODECS)
+endforeach()
+target_precompile_headers(engine PRIVATE mfc/stdafx.h)
+target_precompile_headers(tracker PRIVATE mfc/stdafx.h)
 
 enable_testing()
 add_test(NAME dialog COMMAND openmpt-native --selftest ${ROOT}/test/test.xm)
-set_tests_properties(dialog PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
+add_test(NAME patterns COMMAND openmpt-native --patterntest ${ROOT}/test/test.xm)
+set_tests_properties(dialog patterns PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
