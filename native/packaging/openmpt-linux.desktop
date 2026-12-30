@@ -1,0 +1,16 @@
+[Desktop Entry]
+Type=Application
+Name=OpenMPT for Linux (unofficial)
+GenericName=Music Tracker
+Comment=Create and edit tracker music
+Exec=openmpt-linux %F
+Icon=openmpt-linux
+Terminal=false
+Categories=AudioVideo;Audio;Music;
+Keywords=tracker;module;mod;xm;it;s3m;mptm;
+MimeType=audio/x-mod;audio/x-xm;audio/x-it;audio/x-s3m;audio/x-mptm;
+Actions=dark;
+
+[Desktop Action dark]
+Name=Open in Dark Mode
+Exec=openmpt-linux --dark

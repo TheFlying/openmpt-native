@@ -16,7 +16,9 @@
 #include <QFileInfo>
 #include <QLineEdit>
 #include <QPushButton>
+#ifdef NATIVE_TESTS
 #include <QTest>
+#endif
 #include <QTimer>
 
 #include <cstdio>
@@ -25,6 +27,7 @@
 
 OPENMPT_NAMESPACE_BEGIN
 
+#ifdef NATIVE_TESTS
 static QLineEdit *Edit(int id)
 {
 	for(QWidget *window : QApplication::topLevelWidgets())
@@ -67,6 +70,7 @@ static int SelfTest(CSoundFile &sndFile, SAMPLEINDEX smp, CPSRatioCalc &dlg)
 	std::printf("%s\n", ok ? "All checks passed" : "FAILED");
 	return ok ? 0 : 1;
 }
+#endif  // NATIVE_TESTS
 
 bool g_dark = false;
 bool NativeDarkMode() { return g_dark; }
@@ -78,6 +82,7 @@ static CModDoc *FirstDocument()
 	return pos ? static_cast<CModDoc *>(theApp.GetModDocTemplate()->GetNextDoc(pos)) : nullptr;
 }
 
+#ifdef NATIVE_TESTS
 static int DialogTest(CModDoc &modDoc)
 {
 	CPSRatioCalc dlg{modDoc.GetSoundFile(), 1, 100.0};
@@ -85,6 +90,7 @@ static int DialogTest(CModDoc &modDoc)
 	ToWidget(dlg.m_hWnd)->show();
 	return SelfTest(modDoc.GetSoundFile(), 1, dlg);
 }
+#endif  // NATIVE_TESTS
 
 static int RenderAll(const QString &directory)
 {
@@ -144,16 +150,20 @@ int main(int argc, char **argv)
 				"Checks:\n"
 				"  --picture <file>        Save a picture of the main window and exit\n"
 				"  --render-all <folder>   Save pictures of all dialog layouts and exit\n"
+#ifdef NATIVE_TESTS
 				"  --selftest <module>     Operate the time-stretch calculator and check its results\n"
 				"  --patterntest <module>  Operate the pattern editor and check what it shows\n"
 				"  --paneltest <module>    Operate the tabs above the lower half of the window\n"
 				"  --bartest <module>      Operate the tool bar and the tree\n"
 				"  --settingstest <module> Operate the settings window\n"
 				"  --pictures <folder>     Save pictures during --paneltest, --bartest and --settingstest\n"
-				"  --playtest <module>     Play the module for a few seconds (audible)\n", argv[0]);
+				"  --playtest <module>     Play the module for a few seconds (audible)\n"
+#endif  // NATIVE_TESTS
+				, argv[0]);
 			return 0;
 		} else if(arg == "--dark")
 			g_dark = true;
+#ifdef NATIVE_TESTS
 		else if(arg == "--selftest")
 			test = DialogTest;
 		else if(arg == "--patterntest")
@@ -168,6 +178,7 @@ int main(int argc, char **argv)
 			g_pictureFolder = QFile::decodeName(absolute(argv[++i]));
 		else if(arg == "--playtest")
 			test = PlayTest;
+#endif  // NATIVE_TESTS
 		else if(arg == "--picture" && i + 1 < argc)
 			picture = QFile::decodeName(absolute(argv[++i]));
 		else if(arg == "--render-all" && i + 1 < argc)
@@ -182,6 +193,7 @@ int main(int argc, char **argv)
 	pointers.push_back(nullptr);
 
 	QApplication app{count, pointers.data()};
+	QGuiApplication::setDesktopFileName("openmpt-linux");  // Gives the windows their icon on Wayland
 	QApplication::setQuitOnLastWindowClosed(false);
 	::setlocale(LC_NUMERIC, "C");
 	ApplyWindowsLook(g_dark);
