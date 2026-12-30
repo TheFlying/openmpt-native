@@ -22,4 +22,8 @@ export QMAKE=/usr/bin/qmake6 NO_STRIP=1 EXTRA_PLATFORM_PLUGINS="libqwayland-gene
 linuxdeploy --appdir "$app" --deploy-deps-only "$app/usr/lib/openmpt-linux" --deploy-deps-only "$app/usr/plugins/wayland-shell-integration" \
 	--deploy-deps-only "$app/usr/plugins/wayland-decoration-client" --desktop-file "$app/usr/share/applications/openmpt-linux.desktop" --plugin qt
 
+# Qt looks for this next to the program, not next to the link in bin
+rm "$app/usr/bin/qt.conf"
+printf '[Paths]\nPrefix = ../..\nPlugins = plugins\n' > "$app/usr/lib/openmpt-linux/qt.conf"
+
 appimagetool --no-appstream --runtime-file /opt/appimage/runtime "$app" "/out/OpenMPT-$VERSION-$REVISION-$ARCH.AppImage"
