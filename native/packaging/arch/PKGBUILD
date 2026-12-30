@@ -1,10 +1,10 @@
-# The repository in "url" has to be published before this package can be uploaded to the AUR.
+# Also used by build.sh, which takes the source from the local repository instead
 pkgname=openmpt-linux-git
 pkgver=1.33.00.30.r0
 pkgrel=1
 pkgdesc="Unofficial native Linux version of the OpenMPT music tracker (no Wine)"
-arch=(x86_64)
-url="https://github.com/TheFlying/openmpt"
+arch=(x86_64 aarch64)
+url="https://github.com/TheFlying/openmpt-native"
 license=(BSD-3-Clause)
 depends=(gcc-libs glibc hicolor-icon-theme libogg libpulse libvorbis mpg123 onetbb qt6-base soundfont-fluid zlib)
 makedepends=(cmake git ninja python)

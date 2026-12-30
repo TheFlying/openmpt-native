@@ -63,5 +63,17 @@ not part of ctest.
 
 `cmake --install` puts the program into a folder of its own, with a link in
 `bin`, a menu entry and an icon. `-DNATIVE_TESTS=OFF` leaves out the checks.
-`packaging/arch/PKGBUILD` is the package for Arch Linux. It needs a public
-repository before it can be uploaded to the AUR.
+
+`packaging/build.sh` builds the last commit in a container, for this or another
+processor, and `packaging/test.sh` starts the result on clean systems. Both only
+need Docker, and QEMU for another processor:
+
+    native/packaging/build.sh appimage            # or arch, deb, rpm, all
+    native/packaging/build.sh all aarch64
+    native/packaging/test.sh appimage
+
+The packages end up in `native/build/packages`. On GitHub, the workflow "Linux
+packages" does the same for x86_64 and aarch64 after each push. "Run workflow"
+builds selected packages, and creates a release if a tag is entered.
+
+`packaging/arch/PKGBUILD` can also be used on its own with `makepkg`.

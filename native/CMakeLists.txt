@@ -73,7 +73,7 @@ foreach(target engine tracker openmpt-native)
 	target_compile_definitions(${target} PRIVATE MODPLUG_TRACKER MPT_WITH_MFC MPT_WITH_ZLIB MPT_WITH_MPG123 MPT_WITH_OGG MPT_WITH_VORBIS MPT_WITH_VORBISFILE
 		MPT_WITH_PULSEAUDIO MPT_WITH_PULSEAUDIOSIMPLE)
 	target_include_directories(${target} PRIVATE ${ADAPTED} mfc ${ROOT} ${ROOT}/src ${ROOT}/common ${ROOT}/soundlib ${ROOT}/mptrack ${ROOT}/include ${ROOT}/include/SignalsmithStretch ${ROOT}/include/pitch-detection/include)
-	target_compile_options(${target} PRIVATE -Wno-changes-meaning -fno-strict-aliasing -fno-delete-null-pointer-checks)  # MFC allows GetSafeHwnd() without a window
+	target_compile_options(${target} PRIVATE $<IF:$<VERSION_LESS:$<CXX_COMPILER_VERSION>,13>,-fpermissive,-Wno-changes-meaning> -fno-strict-aliasing -fno-delete-null-pointer-checks)  # MFC allows GetSafeHwnd() without a window
 	target_link_libraries(${target} PRIVATE PkgConfig::CODECS PkgConfig::PULSE PkgConfig::TBB)
 endforeach()
 target_precompile_headers(engine PRIVATE mfc/stdafx.h)

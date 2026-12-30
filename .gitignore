@@ -1015,3 +1015,9 @@
 /test/test.saved.xm
 /unarchiver/*.d
 /unarchiver/*.o
+
+# Packages of the native Linux version
+*.AppImage
+*.deb
+*.rpm
+*.pkg.tar.*

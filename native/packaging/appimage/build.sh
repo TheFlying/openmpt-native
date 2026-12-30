@@ -1,0 +1,25 @@
+# Included by in-container.sh
+app=$PWD/AppDir
+install_program "$app"
+
+# Imported MIDI files need a SoundFont, and an AppImage cannot ask the system to install one
+install -Dm644 /usr/share/sounds/sf2/FluidR3_GM.sf2 "$app/usr/share/soundfonts/FluidR3_GM.sf2"
+install -Dm644 /usr/share/doc/fluid-soundfont-gm/copyright "$app/usr/share/licenses/fluid-soundfont-gm/copyright"
+mkdir -p "$app/apprun-hooks"
+cat > "$app/apprun-hooks/openmpt.sh" <<'X'
+export XDG_DATA_DIRS="${XDG_DATA_DIRS:-/usr/local/share:/usr/share}:$this_dir/usr/share"
+unset QT_QPA_PLATFORMTHEME  # There are no theme plugins for this version of Qt
+X
+
+# Windows on Wayland. The Qt plugin of linuxdeploy does not know these for Qt 6.
+plugins=$(qmake6 -query QT_INSTALL_PLUGINS)
+mkdir -p "$app/usr/plugins" "$app/usr/lib"
+cp -r "$plugins/wayland-shell-integration" "$plugins/wayland-decoration-client" "$app/usr/plugins/"
+# Qt needs this one, but not every desktop has it
+cp -L "$(ldconfig -p | awk '$1 == "libOpenGL.so.0" {print $NF; exit}')" "$app/usr/lib/"
+
+export QMAKE=/usr/bin/qmake6 NO_STRIP=1 EXTRA_PLATFORM_PLUGINS="libqwayland-generic.so;libqoffscreen.so"
+linuxdeploy --appdir "$app" --deploy-deps-only "$app/usr/lib/openmpt-linux" --deploy-deps-only "$app/usr/plugins/wayland-shell-integration" \
+	--deploy-deps-only "$app/usr/plugins/wayland-decoration-client" --desktop-file "$app/usr/share/applications/openmpt-linux.desktop" --plugin qt
+
+appimagetool --no-appstream --runtime-file /opt/appimage/runtime "$app" "/out/OpenMPT-$VERSION-$REVISION-$ARCH.AppImage"
