@@ -25,6 +25,8 @@ add_custom_command(OUTPUT ${RESOURCES}
 	DEPENDS tools/rc2cpp.py ${RESOURCE_FILES} ${ROOT}/mptrack/mptrack.rc ${ROOT}/mptrack/resource.h
 	VERBATIM)
 
+set_source_files_properties(${RESOURCES} PROPERTIES COMPILE_OPTIONS -fno-lto)  # Link-time optimisation loses the files embedded by the assembler
+
 # The few original files that assume Windows data sizes, see tools/adapt.py. The originals stay as they are.
 set(ADAPTED ${CMAKE_CURRENT_BINARY_DIR}/adapted)
 set(ADAPT ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/adapt.py ${ROOT} ${ADAPTED})
