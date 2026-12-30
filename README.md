@@ -1,7 +1,7 @@
 
 README
 ======
-
+**VERY IMPORTANT!** This is __**NOT**__ an OFFICIAL port of OpenMPT to Linux! As such, parity between both the official Windows version and this version may not be complete! You have been warned.
 
 OpenMPT and libopenmpt
 ======================
