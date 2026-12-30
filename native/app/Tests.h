@@ -17,6 +17,7 @@ int PlayTest(CModDoc &modDoc);
 int PanelTest(CModDoc &modDoc);
 int BarTest(CModDoc &modDoc);
 int SettingsTest(CModDoc &modDoc);
+int MidiTest(CModDoc &modDoc);
 
 // The numbers are the ones of the physical keys (set 1), as on Windows
 void Key(QWidget *widget, int key, quint32 scanCode, Qt::KeyboardModifiers modifiers = Qt::NoModifier, const QString &text = {});

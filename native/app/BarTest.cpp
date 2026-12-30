@@ -452,7 +452,7 @@ int BarTest(CModDoc &modDoc)
 		QApplication::sendEvent(Client(&tree), &drop);
 		QTest::qWait(50);
 		Check(Text(tree.GetItemText(instrument)).contains("sample2.wav"), "A file can be dropped on a MIDI instrument: " + Text(tree.GetItemText(instrument)));
-		tree.SetMidiInstrument(0, {});
+		CTrackApp::GetMidiLibrary()[0].reset();
 		tree.Expand(midi, TVE_COLLAPSE);
 	}
 

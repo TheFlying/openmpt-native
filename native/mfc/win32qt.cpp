@@ -1851,7 +1851,12 @@ HRESULT SHGetFolderPath(HWND, int folder, HANDLE, DWORD, char *path)
 	std::strcpy(path, dir.constData());
 	return S_OK;
 }
-DWORD ExpandEnvironmentStrings(LPCTSTR from, TCHAR *to, DWORD size) { return static_cast<DWORD>(CopyOut(from, to, static_cast<int>(size))) + 1; }
+DWORD ExpandEnvironmentStrings(LPCTSTR from, TCHAR *to, DWORD size)
+{
+	if(to && size)
+		CopyOut(from, to, static_cast<int>(size));
+	return static_cast<DWORD>(wcslen(from)) + 1;
+}
 HINSTANCE ShellExecute(HWND, LPCTSTR, const char *file, LPCTSTR, LPCTSTR, int)
 {
 	const QString target = QString::fromLocal8Bit(file);
@@ -2105,4 +2110,51 @@ int _ecvt_s(char *buffer, size_t size, double value, int count, int *dec, int *s
 int _fcvt_s(char *buffer, size_t size, double value, int count, int *dec, int *sign)
 {
 	return ConvertDigits(Print("%.*f", count, value), buffer, size, dec, sign);
+}
+
+////////////////////////////////////////////////////////////////////////////////
+// Registry
+
+// Names used by the distributions come first, so that the choice of the user or the administrator wins
+static QString SystemSoundFont()
+{
+	QStringList folders;
+	for(const QString &data : QStandardPaths::standardLocations(QStandardPaths::GenericDataLocation))
+		folders << data + "/soundfonts" << data + "/sounds/sf2" << data + "/sounds/sf3";
+	for(const QString &pattern : {QStringLiteral("default*"), QStringLiteral("FluidR3_GM.*"), QStringLiteral("FluidR3*"), QStringLiteral("*GM*"), QStringLiteral("*General*"), QStringLiteral("*")})
+	{
+		for(const QString &folder : folders)
+		{
+			for(const QFileInfo &file : QDir{folder}.entryInfoList({pattern}, QDir::Files | QDir::Readable, QDir::Name))
+			{
+				if(QStringList{"sf2", "sf3", "dls"}.contains(file.suffix().toLower()))
+					return file.absoluteFilePath();
+			}
+		}
+	}
+	return {};
+}
+LONG RegOpenKeyEx(HKEY, LPCTSTR path, DWORD, DWORD, HKEY *key)
+{
+	static int directMusic;
+	if(std::wstring_view{path} != L"Software\\Microsoft\\DirectMusic")
+		return ERROR_FILE_NOT_FOUND;
+	*key = &directMusic;
+	return ERROR_SUCCESS;
+}
+LONG RegQueryValueEx(HKEY, LPCTSTR name, DWORD *, DWORD *type, BYTE *data, DWORD *size)
+{
+	const std::wstring path = std::wstring_view{name} == L"GMFilePath" ? SystemSoundFont().toStdWString() : std::wstring{};
+	if(path.empty())
+		return ERROR_FILE_NOT_FOUND;
+	const DWORD available = *size;
+	*size = static_cast<DWORD>((path.size() + 1) * sizeof(TCHAR));
+	if(type)
+		*type = REG_SZ;
+	if(!data)
+		return ERROR_SUCCESS;
+	if(available < *size)
+		return ERROR_MORE_DATA;
+	std::memcpy(data, path.c_str(), *size);
+	return ERROR_SUCCESS;
 }

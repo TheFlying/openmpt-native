@@ -70,6 +70,8 @@ SUBSTITUTIONS = {
         ("mpt::PathString::FromNative(param)", "mpt::PathString::FromWide(param)"),
         ("TCHAR dir[MAX_PATH] = { 0 };", "char dir[MAX_PATH] = { 0 };"),
         ("mpt::PathString::FromNative(filenameExpanded.data())", "mpt::PathString::FromWide(filenameExpanded.data())"),
+        # A saved SoundFont that has been removed must not hide the one of the system
+        ("		else if(!filename.empty())\n			midiLibrary[prog] =", "		else if(!filename.empty() && (!midiLibrary[prog] || mpt::native_fs{}.is_file(theApp.PathInstallRelativeToAbsolute(filename))))\n			midiLibrary[prog] ="),
         # Not ported yet: splash screen, welcome dialog
         ("if(cmdInfo.m_bShowSplash && TrackerSettings::Instance().m_ShowSplashScreen)", "if(false)"),
         ("		new WelcomeDlg(m_pMainWnd);\n", ""),

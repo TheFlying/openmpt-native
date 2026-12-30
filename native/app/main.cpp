@@ -156,6 +156,7 @@ int main(int argc, char **argv)
 				"  --paneltest <module>    Operate the tabs above the lower half of the window\n"
 				"  --bartest <module>      Operate the tool bar and the tree\n"
 				"  --settingstest <module> Operate the settings window\n"
+				"  --miditest <MIDI file>  Check that all instruments of a MIDI file have sounds\n"
 				"  --pictures <folder>     Save pictures during --paneltest, --bartest and --settingstest\n"
 				"  --playtest <module>     Play the module for a few seconds (audible)\n"
 #endif  // NATIVE_TESTS
@@ -174,6 +175,8 @@ int main(int argc, char **argv)
 			test = BarTest;
 		else if(arg == "--settingstest")
 			test = SettingsTest;
+		else if(arg == "--miditest")
+			test = MidiTest;
 		else if(arg == "--pictures" && i + 1 < argc)
 			g_pictureFolder = QFile::decodeName(absolute(argv[++i]));
 		else if(arg == "--playtest")

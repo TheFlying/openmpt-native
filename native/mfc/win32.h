@@ -637,7 +637,8 @@ inline constexpr GUID CLSID_FolderShortcut{}, CLSID_ShellLink{}, IID_IShellLink{
 using HKEY = HANDLE;
 #define HKEY_LOCAL_MACHINE (static_cast<HKEY>(nullptr))
 #define HKEY_CURRENT_USER (static_cast<HKEY>(nullptr))
-inline LONG RegOpenKeyEx(HKEY, LPCTSTR, DWORD, DWORD, HKEY *) { return 2; }
-inline LONG RegQueryValueEx(HKEY, LPCTSTR, DWORD *, DWORD *, BYTE *, DWORD *) { return 2; }
+// The registry only knows the sound bank of the system for MIDI files, which is a SoundFont on Linux
+LONG RegOpenKeyEx(HKEY root, LPCTSTR path, DWORD options, DWORD access, HKEY *key);
+LONG RegQueryValueEx(HKEY key, LPCTSTR name, DWORD *reserved, DWORD *type, BYTE *data, DWORD *size);
 inline LONG RegCloseKey(HKEY) { return 0; }
 #define RT_BITMAP MAKEINTRESOURCE(RT_BITMAP_)

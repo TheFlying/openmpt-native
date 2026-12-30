@@ -34,6 +34,9 @@ Not there yet:
   functions; reaching one shows a message instead of doing anything.
 * The check for updates and its settings page are left out, because it only
   offers versions for Windows. The page for MIDI has no devices yet.
+* Imported MIDI files need a SoundFont, as Windows has one of its own. The
+  first one found in `soundfonts` or `sounds/sf2` below `~/.local/share` or
+  `/usr/share` is used, `default.sf2` before others.
 * The instrument library lists mounted folders instead of drives. Sound banks
   (DLS, SF2) in the tree have not been tested.
 * Fractional display scaling has not been tested.
