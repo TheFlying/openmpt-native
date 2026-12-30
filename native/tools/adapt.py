@@ -152,6 +152,26 @@ SUBSTITUTIONS = {
 }
 
 
+# The sound thread waited for the sound server while it held the lock of the song, and took it again right afterwards.
+# Anything else that needs the song, such as playing or importing an instrument, could wait for seconds.
+for device, name in (("PulseaudioSimple", "SoundDevicePulseSimple"), ("Pulseaudio", "SoundDevicePulseaudio")):
+    write = between("	error = 0;\n	static_assert(sizeof(somefloat32) == 4);\n", "	m_StatisticLastLatencyFrames.store(latencyFrames);\n")
+    SUBSTITUTIONS[f"src/openmpt/sounddevice/{name}.cpp"] = [
+        (write, ""),
+        ("	bool needsClose = false;\n", ""),
+        ("	CallbackLockedAudioProcessDone();\n	if(needsClose)\n	{\n		RequestClose();\n		return;\n	}\n", "	CallbackLockedAudioProcessDone();\n"),
+        ("	// We block in InternalFillAudioBuffer and thus have no need to wait further\n	return;\n", """	// Runs without the lock
+	int error = 0;
+	static_assert(sizeof(somefloat32) == 4);
+	if(pa_simple_write(m_PA_SimpleOutput, m_OutputBuffer.data(), m_OutputBuffer.size() * sizeof(somefloat32), &error) < 0)
+	{
+		SendDeviceMessage(LogError, MPT_UFORMAT_MESSAGE("pa_simple_write failed: {}")(PulseErrorString(error)));
+		RequestClose();
+	}
+"""),
+    ]
+
+
 def main():
     root, out = map(pathlib.Path, sys.argv[1:])
     for name, substitutions in SUBSTITUTIONS.items():

@@ -39,6 +39,10 @@ add_custom_target(adapt COMMAND ${ADAPT} VERBATIM)
 file(GLOB ENGINE ${ROOT}/common/*.cpp ${ROOT}/soundlib/*.cpp ${ROOT}/soundlib/plugins/*.cpp ${ROOT}/soundlib/plugins/dmo/*.cpp
 	${ROOT}/sounddsp/*.cpp ${ROOT}/unarchiver/*.cpp ${ROOT}/misc/*.cpp ${ROOT}/src/openmpt/*/*.cpp ${ROOT}/tracklib/*.cpp
 	${ROOT}/include/pitch-detection/src/*.cpp)
+foreach(name SoundDevicePulseaudio SoundDevicePulseSimple)
+	list(REMOVE_ITEM ENGINE ${ROOT}/src/openmpt/sounddevice/${name}.cpp)
+	set_source_files_properties(${ADAPTED}/openmpt/sounddevice/${name}.cpp PROPERTIES INCLUDE_DIRECTORIES ${ROOT}/src/openmpt/sounddevice)
+endforeach()
 
 # User interface, original
 set(TRACKER ColourEdit.cpp KeyConfigDlg.cpp Mpdlgs.cpp Mod2wave.cpp OPLInstrDlg.cpp PlugNotFoundDlg.cpp CloseMainDialog.cpp Autotune.cpp CleanupSong.cpp MoveFXSlotDialog.cpp SampleGenerator.cpp SampleTrimmer.cpp ScaleEnvPointsDlg.cpp tuningRatioMapWnd.cpp
@@ -58,7 +62,7 @@ add_executable(openmpt-native $<TARGET_OBJECTS:tracker> ${RESOURCES} ${NATIVE} a
 target_link_libraries(openmpt-native PRIVATE engine Qt6::Widgets)
 if(NATIVE_TESTS)
 	find_package(Qt6 REQUIRED COMPONENTS Test)
-	target_sources(openmpt-native PRIVATE app/BarTest.cpp app/MidiTest.cpp app/PanelTest.cpp app/PatternTest.cpp app/SettingsTest.cpp)
+	target_sources(openmpt-native PRIVATE app/BarTest.cpp app/MidiTest.cpp app/BankTest.cpp app/PanelTest.cpp app/PatternTest.cpp app/SettingsTest.cpp)
 	target_link_libraries(openmpt-native PRIVATE Qt6::Test)
 	target_compile_definitions(openmpt-native PRIVATE NATIVE_TESTS)
 endif()
