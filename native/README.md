@@ -74,6 +74,9 @@ need Docker, and QEMU for another processor:
 
 The packages end up in `native/build/packages`. On GitHub, the workflow "Linux
 packages" does the same for x86_64 and aarch64 after each push. "Run workflow"
-builds selected packages, and creates a release if a tag is entered.
+builds selected packages, and puts them into a release if a tag is entered.
+Publishing a release without files on the website builds and attaches all of
+them. The files of releases are signed by GitHub, and can be checked with
+`gh attestation verify FILE --repo TheFlying/openmpt-native`.
 
 `packaging/arch/PKGBUILD` can also be used on its own with `makepkg`.

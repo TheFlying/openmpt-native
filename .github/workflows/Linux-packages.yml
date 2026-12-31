@@ -1,15 +1,17 @@
 name: Linux packages
 
 # Builds packages of the native Linux version. They are attached to each run for 30 days.
-# "Run workflow" builds one kind or all of them, and creates a release if a tag is entered. Pushing a tag such as linux-v1.0 does too.
+# "Run workflow" builds one kind or all of them, and puts them into a release if a tag is entered.
+# Publishing a release on the website builds all of them and attaches them, unless it has files already.
 
 on:
   push:
     branches: [ linux-native ]
-    tags: [ 'linux-v*' ]
     paths-ignore: [ '**.md' ]
   pull_request:
     branches: [ linux-native ]
+  release:
+    types: [ published ]
   workflow_dispatch:
     inputs:
       format:
@@ -23,18 +25,24 @@ on:
         options: [ all, x86_64, aarch64 ]
         default: all
       release:
-        description: Create a release with this new tag, such as linux-v1.0 (empty for none)
+        description: Attach to the release with this tag, such as linux-v1.0, or create it (empty for none)
         type: string
+      draft:
+        description: Keep a new release as a draft, which only you see until you publish it
+        type: boolean
+        default: true
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
-  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') && !inputs.release }}
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}-${{ inputs.release }}
+  cancel-in-progress: ${{ github.event_name != 'release' && !inputs.release }}
 
 jobs:
   select:
+    # A draft that is published has its files already
+    if: github.event_name != 'release' || !github.event.release.assets[0]
     runs-on: ubuntu-24.04
     outputs:
       matrix: ${{ steps.select.outputs.matrix }}
@@ -81,21 +89,39 @@ jobs:
 
   release:
     needs: build
-    if: startsWith(github.ref, 'refs/tags/linux-v') || inputs.release
+    if: github.event_name == 'release' || inputs.release
     runs-on: ubuntu-24.04
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     steps:
     - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
       with:
         path: packages
         merge-multiple: true
-    - name: Create the release
+    # A signed public record that this workflow built the files from this commit. "gh attestation verify" checks it.
+    - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+      with:
+        subject-path: packages/*
+    - name: Attach to the release
+      working-directory: packages
       env:
         GH_TOKEN: ${{ github.token }}
         GH_REPO: ${{ github.repository }}
-        TAG: ${{ inputs.release || github.ref_name }}
+        TAG: ${{ inputs.release || github.event.release.tag_name }}
+        DRAFT: ${{ inputs.draft }}
+        RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
       run: |
-        cd packages
         sha256sum -- * > SHA256SUMS
-        gh release create "$TAG" --target "$GITHUB_SHA" --title "OpenMPT for Linux (unofficial) ${TAG#linux-v}" --generate-notes -- *
+        if ! gh release view "$TAG" > /dev/null 2>&1; then
+          cat > ../notes.md <<X
+        Built by GitHub from commit $GITHUB_SHA in [this run]($RUN).
+
+        To check that a downloaded file was built from this source, use the [GitHub command line tool](https://cli.github.com):
+
+            gh attestation verify FILE --repo $GH_REPO
+        X
+          gh release create "$TAG" --draft="$DRAFT" --target "$GITHUB_SHA" --title "OpenMPT for Linux (unofficial) ${TAG#linux-v}" --notes-file ../notes.md
+        fi
+        gh release upload "$TAG" --clobber -- *
