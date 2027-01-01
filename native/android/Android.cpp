@@ -6,10 +6,12 @@
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
+#include <QFileDialog>
 #include <QFontDatabase>
 #include <QInputMethod>
 #include <QJniObject>
 #include <QKeyEvent>
+#include <QLineEdit>
 #include <QMainWindow>
 #include <QPainter>
 #include <QPointer>
@@ -86,6 +88,13 @@ public:
 		setAttribute(Qt::WA_ShowWithoutActivating);
 		setObjectName("TitleBar");
 		setMouseTracking(true);
+	}
+	// Dialogs open below the button that was pressed, for example
+	void MoveIntoScreen()
+	{
+		const QRect area = m_window->screen()->availableGeometry();
+		const QRect rect = m_window->geometry();
+		m_window->move(std::max(area.left(), std::min(rect.left(), area.right() + 1 - rect.width())), std::max(area.top() + Height, std::min(rect.top(), area.bottom() + 1 - rect.height())));
 	}
 	void Follow()
 	{
@@ -168,6 +177,13 @@ public:
 		}
 		if(!object->isWidgetType())
 			return false;
+		// The list of matching files opens while the input method is being answered, where Qt ends the program if it opens
+		// a window ("Failed to acquire deadlock protector")
+		if(auto *dialog = qobject_cast<QFileDialog *>(object); dialog && type == QEvent::Show)
+		{
+			for(QLineEdit *edit : dialog->findChildren<QLineEdit *>())
+				edit->setCompleter(nullptr);
+		}
 		if(type != QEvent::Show && type != QEvent::Hide && type != QEvent::Move && type != QEvent::Resize && type != QEvent::WindowTitleChange && type != QEvent::WindowActivate && type != QEvent::WindowDeactivate)
 			return false;
 		auto window = static_cast<QWidget *>(object);
@@ -182,7 +198,7 @@ public:
 			if(!bar)
 				bar = new TitleBar{window};
 			// Once the window has found its place
-			QMetaObject::invokeMethod(bar, [bar] { bar->Follow(); bar->show(); }, Qt::QueuedConnection);
+			QMetaObject::invokeMethod(bar, [bar] { bar->MoveIntoScreen(); bar->Follow(); bar->show(); }, Qt::QueuedConnection);
 		} else if(bar && bar->isVisible())
 			bar->Follow();
 		return false;

@@ -37,6 +37,10 @@ sleep 5
 adb exec-out screencap -p > /results/android.png
 adb logcat -d > /results/android.log
 # Still the same process, and sound was played
-[ "$(adb shell pidof $app)" = "$pid" ]
+if [ "$(adb shell pidof $app || true)" != "$pid" ]; then
+	echo "The program has ended:"
+	adb logcat -d -b crash | head -70
+	exit 1
+fi
 grep -q "AAudioStream_requestStart.* returned 0" /results/android.log
 echo "The program starts, opens a MIDI file and plays it."
