@@ -37,6 +37,6 @@ docker build "${options[@]}" -t "$image" "$format"
 
 out=$root/native/build/packages
 mkdir -p "$out"
-docker run --rm --platform "$platform" --user "$(id -u):$(id -g)" -e HOME=/tmp -e ARCH="$arch" -e JOBS="${JOBS:-$(nproc)}" -e ANDROID_KEY -e ANDROID_KEY_PASSWORD \
+docker run --rm --platform "$platform" --user "$(id -u):$(id -g)" -e HOME=/tmp -e ARCH="$arch" -e JOBS="${JOBS:-$(nproc)}" -e NEEDS_KEY -e ANDROID_KEY -e ANDROID_KEY_PASSWORD \
 	-v "$root":/src:ro -v "$out":/out "$image" bash /src/native/packaging/in-container.sh "$format"
 ls -l "$out"

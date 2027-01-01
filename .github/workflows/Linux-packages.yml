@@ -25,7 +25,7 @@ on:
         options: [ all, x86_64, aarch64 ]
         default: all
       release:
-        description: Attach to the release with this tag, such as linux-v1.0, or create it (empty for none)
+        description: Attach to the release with this tag, such as native-v1.0, or create it (empty for none)
         type: string
       draft:
         description: Keep a new release as a draft, which only you see until you publish it
@@ -73,6 +73,7 @@ jobs:
         persist-credentials: false
     - name: Build
       env:
+        NEEDS_KEY: ${{ (github.event_name == 'release' || inputs.release) && '1' || '' }}
         ANDROID_KEY: ${{ matrix.format == 'android' && secrets.ANDROID_KEY || '' }}
         ANDROID_KEY_PASSWORD: ${{ matrix.format == 'android' && secrets.ANDROID_KEY_PASSWORD || '' }}
       run: native/packaging/build.sh ${{ matrix.format }} ${{ matrix.arch }}
@@ -126,6 +127,6 @@ jobs:
 
             gh attestation verify FILE --repo $GH_REPO
         X
-          gh release create "$TAG" --draft="$DRAFT" --target "$GITHUB_SHA" --title "OpenMPT for Linux (unofficial) ${TAG#linux-v}" --notes-file ../notes.md
+          gh release create "$TAG" --draft="$DRAFT" --target "$GITHUB_SHA" --title "OpenMPT for Linux and Android (unofficial) ${TAG#*-v}" --notes-file ../notes.md
         fi
         gh release upload "$TAG" --clobber -- *

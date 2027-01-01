@@ -99,7 +99,7 @@ programs in the background, so save before switching to other programs for long.
 processor, and `packaging/test.sh` starts the result on clean systems. Both only
 need Docker, and QEMU for another processor:
 
-    native/packaging/build.sh appimage            # or arch, deb, rpm, all
+    native/packaging/build.sh appimage            # or arch, deb, rpm, android, all
     native/packaging/build.sh all aarch64
     native/packaging/test.sh appimage
 
@@ -109,5 +109,10 @@ builds selected packages, and puts them into a release if a tag is entered.
 Publishing a release without files on the website builds and attaches all of
 them. The files of releases are signed by GitHub, and can be checked with
 `gh attestation verify FILE --repo TheFlying/openmpt-native`.
+
+Android packages from GitHub are signed with a permanent key, so that Android
+installs new versions over old ones. It is in the secrets `ANDROID_KEY` and
+`ANDROID_KEY_PASSWORD` of the repository. Packages built elsewhere get a
+temporary key. They need an uninstall first, which deletes the settings.
 
 `packaging/arch/PKGBUILD` can also be used on its own with `makepkg`.
