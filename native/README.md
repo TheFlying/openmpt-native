@@ -87,8 +87,19 @@ through AAudio, title bars for dialogs, unpacking of fonts and a small
 SoundFont, and the package. On the first start, Android asks for access to all
 files, which the file dialogs need.
 
-Plugins for Windows or Linux and MIDI devices do not work there. Android can end
-programs in the background, so save before switching to other programs for long.
+VST 2 plugins for 64-bit Windows work there without their own windows: the
+tracker shows a slider for each parameter. Choose the `.dll` file with "New
+Plugin" in the plugin manager. The package contains parts of
+[Wine for Android](https://github.com/GameNative/proton-wine/releases/tag/proton-11.0-3-20261229)
+(LGPL) for this, and on ARM64 [FEX](https://github.com/FEX-Emu/FEX) (MIT), which
+translates the plugins for the processor. `native/bridge` is the program that runs
+inside of Wine and connects a plugin to the tracker. This is new and has only been
+tried with a small test plugin, so save before adding a plugin. Plugins that need a
+graphics card, a login window or an installer will often not work.
+
+Plugins for Linux, 32-bit plugins, VST 3 and MIDI devices do not work there.
+Android can end programs in the background, so save before switching to other
+programs for long.
 
 ## Packages
 

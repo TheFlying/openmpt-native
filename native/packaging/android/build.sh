@@ -5,7 +5,7 @@ case $ARCH in
 esac
 export GRADLE_USER_HOME=$work/gradle
 "/opt/qt/current/$qt/bin/qt-cmake" -S source/native -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DQT_HOST_PATH=/opt/qt/current/gcc_64 \
-	-DANDROID_SDK_ROOT="$ANDROID_HOME" -DANDROID_NDK_ROOT="$ANDROID_NDK_ROOT" -DANDROID_FILES=/opt/files \
+	-DANDROID_SDK_ROOT="$ANDROID_HOME" -DANDROID_NDK_ROOT="$ANDROID_NDK_ROOT" -DANDROID_FILES=/opt/files -DANDROID_WINE=/opt/wine \
 	-DANDROID_VERSION_CODE="$(git -C /src rev-list --count "$COMMIT")" -DANDROID_VERSION_NAME="$VERSION-$REVISION"
 cmake --build build -j "$JOBS" --target apk
 

@@ -171,9 +171,9 @@ SUBSTITUTIONS["mptrack/VSTEditor.cpp"] = [
 SUBSTITUTIONS["mptrack/AbstractVstEditor.cpp"] = [("mpt::PathString::FromNative(fileName.data())", "mpt::PathString::FromWide(fileName.data())")]
 SUBSTITUTIONS["mptrack/SelectPluginDialog.cpp"] = [
     BRIDGE,
-    ('.DefaultExtension(U_("dll"))', '.DefaultExtension(U_("so"))'),
-    ('U_("VST Plugins|*.dll;*.vst3||")', 'U_("VST Plugins|*.so||")'),
-    ('P_(".dll")', 'P_(".so")'),
+    ('.DefaultExtension(U_("dll"))', '.DefaultExtension(U_(PLUGIN_EXTENSION))'),
+    ('U_("VST Plugins|*.dll;*.vst3||")', 'U_("VST Plugins|*." PLUGIN_EXTENSION "||")'),
+    ('P_(".dll")', 'P_("." PLUGIN_EXTENSION)'),
     (".WorkingDirectory(TrackerSettings::Instance().PathPlugins.GetWorkingDir())", ".WorkingDirectory(PluginFolder(TrackerSettings::Instance().PathPlugins.GetWorkingDir()))"),
     ("BrowseForFolder dlg(TrackerSettings::Instance().PathPlugins.GetWorkingDir(),", "BrowseForFolder dlg(PluginFolder(TrackerSettings::Instance().PathPlugins.GetWorkingDir()),"),
 ]

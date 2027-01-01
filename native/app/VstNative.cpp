@@ -5,6 +5,7 @@
 #include "../soundlib/plugins/PluginManager.h"
 #include "Vstplug.h"
 #include "NativeBridge.h"
+#include "WineBridge.h"
 
 #include "mfcqt.h"
 
@@ -13,28 +14,55 @@
 #include <QGuiApplication>
 #include <QSocketNotifier>
 
+#include <map>
+
 #include <dlfcn.h>
 #include <elf.h>
 #ifndef __ANDROID__
 #include <xcb/xcb.h>
 #endif
 
+// Windows plugins are files for another program, all others are shared libraries
+static std::map<HMODULE, std::string> g_windowsPlugins;
+
 HMODULE LoadLibrary(const char *path)
 {
+	if(HasWine() && WindowsPluginBits(path) == 64)
+	{
+		const auto handle = reinterpret_cast<HMODULE>(new char);
+		g_windowsPlugins[handle] = path;
+		return handle;
+	}
 	// Some plugins bring libraries of their own, which must not get mixed up with those of other plugins
 	void *library = dlopen(path, RTLD_NOW | RTLD_LOCAL);
 	if(!library)
 		std::fprintf(stderr, "%s\n", dlerror());
 	return reinterpret_cast<HMODULE>(library);
 }
-BOOL FreeLibrary(HMODULE library) { return library && !dlclose(library); }
+BOOL FreeLibrary(HMODULE library)
+{
+	if(g_windowsPlugins.erase(library))
+	{
+		delete reinterpret_cast<char *>(library);
+		return TRUE;
+	}
+	return library && !dlclose(library);
+}
 int SHCreateDirectoryEx(HWND, const char *path, const void *) { return QDir{}.mkpath(QFile::decodeName(path)) ? 0 : 1; }
-FARPROC GetProcAddress(HMODULE library, const char *name) { return reinterpret_cast<FARPROC>(dlsym(library, name)); }
+FARPROC GetProcAddress(HMODULE library, const char *name)
+{
+	if(const auto plugin = g_windowsPlugins.find(library); plugin != g_windowsPlugins.end())
+		return reinterpret_cast<FARPROC>(WindowsPluginMain(plugin->second));
+	return reinterpret_cast<FARPROC>(dlsym(library, name));
+}
 
 OPENMPT_NAMESPACE_BEGIN
 
 PluginArch BridgeWrapper::GetPluginBinaryType(const mpt::PathString &path)
 {
+	// Those with 64 bits count as native because the tracker loads them the same way
+	if(const int bits = HasWine() ? WindowsPluginBits(path.AsNative().c_str()) : 0)
+		return bits == 64 ? static_cast<PluginArch>(VSTPluginLib::GetNativePluginArch()) : PluginArch_x86;
 	QFile file{QFile::decodeName(path.AsNative().c_str())};
 	Elf64_Ehdr header{};
 	if(!file.open(QFile::ReadOnly) || file.read(reinterpret_cast<char *>(&header), sizeof(header)) != sizeof(header) || memcmp(header.e_ident, ELFMAG, SELFMAG))

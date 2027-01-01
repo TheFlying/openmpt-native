@@ -64,6 +64,12 @@ DWORD TryOrError(const Tfn &fn)
 }
 }  // namespace Windows::SEH
 
+// The kind of plugins that file dialogs and searches look for
+#ifdef __ANDROID__
+#define PLUGIN_EXTENSION "dll"
+#else
+#define PLUGIN_EXTENSION "so"
+#endif
 mpt::PathString PluginFolder(const mpt::PathString &last);  // ~/.vst if no folder was chosen before. File dialogs hide it.
 bool CanShowPluginWindow();
 void *PluginParentWindow(HWND hwnd, const CString &title);  // The window of the X server that a plugin puts its own one into

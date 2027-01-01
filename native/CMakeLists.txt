@@ -72,7 +72,7 @@ set(NATIVE mfc/gdiqt.cpp mfc/lists.cpp mfc/mfcqt.cpp mfc/NativeDialog.cpp mfc/pa
 
 add_library(engine STATIC ${ENGINE})
 add_library(tracker OBJECT ${TRACKER} ${ADAPTED_SOURCES})
-qt_add_executable(openmpt-native MANUAL_FINALIZATION $<TARGET_OBJECTS:tracker> ${RESOURCES} ${NATIVE} app/main.cpp app/AppNative.cpp app/VstNative.cpp app/NotPorted.cpp)
+qt_add_executable(openmpt-native MANUAL_FINALIZATION $<TARGET_OBJECTS:tracker> ${RESOURCES} ${NATIVE} app/main.cpp app/AppNative.cpp app/VstNative.cpp app/WineBridge.cpp app/NotPorted.cpp)
 target_link_libraries(openmpt-native PRIVATE engine Qt6::Widgets ${APP_LIBRARIES} ${CMAKE_DL_LIBS})
 if(NATIVE_TESTS)
 	find_package(Qt6 REQUIRED COMPONENTS Test)
@@ -95,7 +95,7 @@ target_precompile_headers(tracker PRIVATE mfc/stdafx.h)
 target_compile_definitions(openmpt-native PRIVATE MPTRACK_RES="${ROOT}/mptrack/res")
 
 if(ANDROID)
-	target_sources(openmpt-native PRIVATE android/Android.cpp)
+	target_sources(openmpt-native PRIVATE android/Android.cpp android/Wine.cpp)
 	include(android/Package.cmake)
 	return()
 endif()
