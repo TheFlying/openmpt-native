@@ -231,6 +231,7 @@ struct RegionObject : GdiObject { RECT rect{}; };
 struct IconObject : GdiObject { std::shared_ptr<void> image; };
 struct CursorObject : GdiObject { std::shared_ptr<void> cursor; };
 
+struct MENUBARINFO { DWORD cbSize; RECT rcBar; HMENU hMenu; HWND hwndMenu; BOOL fBarFocused, fFocused; };
 struct MINMAXINFO { POINT ptReserved, ptMaxSize, ptMaxPosition, ptMinTrackSize, ptMaxTrackSize; };
 struct EXCEPTION_RECORD;
 struct _EXCEPTION_POINTERS;
@@ -306,6 +307,12 @@ LONG_PTR SetWindowLongPtr(HWND hwnd, int index, LONG_PTR value);
 UINT_PTR SetTimer(HWND hwnd, UINT_PTR id, UINT elapse, TIMERPROC proc);
 BOOL KillTimer(HWND hwnd, UINT_PTR id);
 int GetScrollPos(HWND hwnd, int bar);
+BOOL GetMenuBarInfo(HWND hwnd, LONG object, LONG item, MENUBARINFO *info);
+using FARPROC = void (*)();
+HMODULE LoadLibrary(const char *path);  // VstNative.cpp
+BOOL FreeLibrary(HMODULE library);
+FARPROC GetProcAddress(HMODULE library, const char *name);
+int SHCreateDirectoryEx(HWND, const char *path, const void *);
 inline LONG GetWindowLong(HWND hwnd, int index) { return static_cast<LONG>(GetWindowLongPtr(hwnd, index)); }
 inline LONG SetWindowLong(HWND hwnd, int index, LONG value) { return static_cast<LONG>(SetWindowLongPtr(hwnd, index, value)); }
 
@@ -642,3 +649,4 @@ LONG RegOpenKeyEx(HKEY root, LPCTSTR path, DWORD options, DWORD access, HKEY *ke
 LONG RegQueryValueEx(HKEY key, LPCTSTR name, DWORD *reserved, DWORD *type, BYTE *data, DWORD *size);
 inline LONG RegCloseKey(HKEY) { return 0; }
 #define RT_BITMAP MAKEINTRESOURCE(RT_BITMAP_)
+#define RT_DIALOG_LAYOUT L"DIALOG_LAYOUT"

@@ -158,6 +158,7 @@ int main(int argc, char **argv)
 				"  --settingstest <module> Operate the settings window\n"
 				"  --miditest <MIDI file>  Check that all instruments of a MIDI file have sounds\n"
 				"  --exporttest <module>   Export the module as a MIDI file\n"
+				"  --vsttest <module>      Operate the plugin manager and the windows of plugins\n"
 				"  --banktest <module>     Measure playing and importing instruments of the sound banks (audible)\n"
 				"  --pictures <folder>     Save pictures during --paneltest, --bartest and --settingstest\n"
 				"  --playtest <module>     Play the module for a few seconds (audible)\n"
@@ -181,6 +182,8 @@ int main(int argc, char **argv)
 			test = MidiTest;
 		else if(arg == "--banktest")
 			test = BankTest;
+		else if(arg == "--vsttest")
+			test = VstTest;
 		else if(arg == "--exporttest")
 			test = ExportTest;
 		else if(arg == "--pictures" && i + 1 < argc)

@@ -22,6 +22,7 @@ class QLineEdit;
 class QMenu;
 class QMenuBar;
 class QMouseEvent;
+class QScrollBar;
 
 // Thrown by everything that has not been ported yet. Caught where Qt calls into the original code.
 extern std::function<int(const QString &)> g_answerMessages;  // For tests: replaces message boxes
@@ -63,6 +64,8 @@ public:
 	QWidget *const m_widget;
 	QLineEdit *const m_edit;
 	const int m_id;
+	const unsigned m_order = s_count++;  // Which controls were created first
+	static inline unsigned s_count = 0;
 	DWORD m_style, m_exStyle = 0;
 	const std::wstring m_className;
 	CWnd *m_wnd = nullptr;
@@ -135,6 +138,10 @@ class NativeDialog : public QDialog
 public:
 	NativeDialog(const DialogTemplate &tmpl, QWidget *parent);
 	void reject() override;
+	QMenuBar *MenuBar(bool create);  // The controls are in m_client from then on
+	void Arrange();
+	QWidget *m_client = this;
+	QMenuBar *m_menuBar = nullptr;
 };
 ControlHost *CreateNativeControl(const DialogControl &control, QWidget *parent);  // Position and size are left to the caller
 QFont DialogFont();
@@ -192,6 +199,7 @@ struct HMENU__
 	void Changed();
 };
 HMENU LoadMenuResource(int id);
+void ConnectScrollBar(QScrollBar *bar, QObject *context, std::function<void(UINT, int)> send);  // Turns what the user does into SB_ codes
 void FillMenuBar(QMenuBar *bar, HMENU menu, HWND frame);
 QString LoadStringResource(UINT id);
 

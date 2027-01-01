@@ -23,14 +23,14 @@ original upper and lower halves, among them the order list, the pattern editor,
 the sample editor, the envelope editor and the sample map,
 playback through OpenMPT's own PulseAudio output (also works with PipeWire),
 the settings window with all pages except the one for updates, saving
-automatically, the time-stretch calculator, light and dark mode.
+automatically, the time-stretch calculator, VST 2 plugins with their windows,
+light and dark mode.
 
 Not there yet:
 
 * The tabs are complete, but only their main functions have been tested.
   Commands that open a dialog which is not ported yet show a message instead.
-* MIDI devices, plugin editors, resizable dialogs, the start screen and the
-  crash handler. `app/NotPorted.cpp` lists the missing
+* MIDI devices, the start screen and the crash handler. `app/NotPorted.cpp` lists the missing
   functions; reaching one shows a message instead of doing anything.
 * The check for updates and its settings page are left out, because it only
   offers versions for Windows. The page for MIDI has no devices yet.
@@ -48,7 +48,7 @@ mptrack.ini), so the normal colours are not changed.
 ## Build
 
 Needs Qt 6, CMake, Python 3 and the development files of zlib, libmpg123, ogg,
-vorbis, libpulse and oneTBB. In the repository root:
+vorbis, libpulse, libxcb and oneTBB. In the repository root:
 
     make
     cmake -S native -B native/build
@@ -58,6 +58,25 @@ vorbis, libpulse and oneTBB. In the repository root:
 
 `--help` lists the options for checks. `--playtest` needs a sound server and is
 not part of ctest.
+
+## Windows plugins
+
+VST 2 plugins for Linux work directly. [yabridge](https://github.com/robbert-vdh/yabridge)
+makes Windows plugins (VST 2, 64 bit) available as Linux plugins through
+Wine. The tracker itself does not use Wine. On Arch Linux:
+
+    sudo pacman -S wine
+    paru -S yabridge-wine10-git yabridgectl-wine10-git
+    yabridgectl add ~/.wine/drive_c/path/to/plugins
+    yabridgectl sync
+
+Then "Scan Folder..." in the plugin manager (View menu) with `~/.vst/yabridge`.
+
+The released yabridge 5.1.1 does not pass on mouse clicks with Wine 9.22 and
+newer once a plugin window was moved. The branch `new-wine10-embedding`, which
+the packages above are made of, works with Wine 11.23. On a Wayland desktop,
+plugins appear in a window of their own next to the one with the menu.
+VST 3 plugins are not supported, as in OpenMPT for Windows.
 
 ## Packages
 

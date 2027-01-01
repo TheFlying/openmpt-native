@@ -2,6 +2,7 @@
 
 #include "mfcqt.h"
 
+#include <set>
 #include <QApplication>
 #include <QClipboard>
 #include <QCollator>
@@ -116,6 +117,8 @@ static QWidget *Client(HWND hwnd)
 	QWidget *widget = Widget(hwnd);
 	if(auto custom = dynamic_cast<MfcWidget *>(widget))
 		return custom->viewport();
+	if(auto dialog = dynamic_cast<NativeDialog *>(widget))
+		return dialog->m_client;
 	return widget;
 }
 
@@ -304,7 +307,12 @@ BOOL SetWindowPos(HWND hwnd, HWND after, int x, int y, int cx, int cy, UINT flag
 	if(!(flags & SWP_NOMOVE))
 		r.moveTo(x, y);
 	if((flags & (SWP_NOSIZE | SWP_NOMOVE)) != (SWP_NOSIZE | SWP_NOMOVE))
+	{
+		// Only the user cannot change the size of such dialogs
+		if(!(flags & SWP_NOSIZE) && w->isWindow() && w->minimumSize() == w->maximumSize())
+			w->setFixedSize(r.size());
 		w->setGeometry(r);
+	}
 	if(auto own = dynamic_cast<MfcWidget *>(w); own && (flags & SWP_FRAMECHANGED))
 		own->UpdateFrame();
 	if(!(flags & SWP_NOZORDER))
@@ -993,6 +1001,16 @@ void HMENU__::Changed()
 	for(QMenuBar *bar : bars)
 		FillMenuBar(bar, this, ToHandle(bar->window()));
 }
+BOOL GetMenuBarInfo(HWND hwnd, LONG, LONG, MENUBARINFO *info)
+{
+	auto dialog = dynamic_cast<NativeDialog *>(Widget(hwnd));
+	const QMenuBar *bar = dialog ? dialog->MenuBar(false) : nullptr;
+	if(!bar)
+		return FALSE;
+	const QPoint p = bar->mapToGlobal(QPoint{0, 0});
+	info->rcBar = {p.x(), p.y(), p.x() + bar->width(), p.y() + bar->sizeHint().height()};
+	return TRUE;
+}
 
 static HMENU__::Item MakeItem(UINT flags, UINT_PTR id, LPCTSTR text)
 {
@@ -1007,11 +1025,17 @@ static HMENU__::Item MakeItem(UINT flags, UINT_PTR id, LPCTSTR text)
 	return item;
 }
 
-HMENU CreateMenu() { return new HMENU__; }
-HMENU CreatePopupMenu() { return new HMENU__; }
+// The program also tries to destroy menus that were already destroyed together with the menu they belonged to
+static std::set<HMENU> &Menus()
+{
+	static std::set<HMENU> menus;
+	return menus;
+}
+HMENU CreateMenu() { return *Menus().insert(new HMENU__).first; }
+HMENU CreatePopupMenu() { return CreateMenu(); }
 BOOL DestroyMenu(HMENU menu)
 {
-	if(!menu)
+	if(!menu || !Menus().erase(menu))
 		return FALSE;
 	for(const auto &item : menu->items)
 		DestroyMenu(item.popup);
@@ -1181,8 +1205,10 @@ static void FillMenu(QMenu *target, HMENU menu, HWND hwnd, const std::function<v
 			QMenu *sub = target->addMenu(text);
 			sub->setEnabled(!(item.flags & (MF_GRAYED | MF_DISABLED)));
 			const HMENU popup = item.popup;
+			const auto index = static_cast<WPARAM>(&item - menu->items.data());
 			const auto fill = [=] {
 				FromQt([=] {
+					SendMessage(hwnd, WM_MENUSELECT, index | (MF_POPUP << 16), reinterpret_cast<LPARAM>(menu));
 					if(auto frame = dynamic_cast<CFrameWnd *>(CWnd::FromHandlePermanent(hwnd)); update && frame)
 						UpdateMenuItems(popup, frame);
 				});
@@ -1213,24 +1239,58 @@ static void FillMenu(QMenu *target, HMENU menu, HWND hwnd, const std::function<v
 
 void FillMenuBar(QMenuBar *bar, HMENU menu, HWND frame)
 {
-	bar->clear();
-	QMenu holder;
+	const auto disabled = [](const HMENU__::Item &item) { return (item.flags & (MF_GRAYED | MF_DISABLED)) != 0; };
+	// A menu that is about to open may change others, so they must not be replaced without need
+	const QList<QAction *> actions = bar->actions();
+	bool same = static_cast<size_t>(actions.size()) == menu->items.size();
+	for(qsizetype i = 0; same && i < actions.size(); i++)
+		same = !actions[i]->menu() == !menu->items[static_cast<size_t>(i)].popup;
+	if(!same)
+	{
+		for(QAction *action : actions)
+		{
+			if(action->menu())
+				action->menu()->deleteLater();
+			else
+				action->deleteLater();
+		}
+		bar->clear();
+	}
 	const auto chosen = [frame](UINT id) {
 		if(ControlHost *host = ControlHost::Of(frame))
 			host->DispatchEvent(WM_COMMAND, id, 0);
 	};
-	for(const auto &item : menu->items)
+	for(size_t i = 0; i < menu->items.size(); i++)
 	{
-		if(!item.popup)
+		const auto &item = menu->items[i];
+		const QString text = QString::fromStdWString(item.text);
+		if(same)
+		{
+			QAction *action = actions[static_cast<qsizetype>(i)];
+			action->setText(text);
+			action->setEnabled(!disabled(item));
 			continue;
-		QMenu *sub = bar->addMenu(QString::fromStdWString(item.text));
-		const HMENU popup = item.popup;
+		}
+		if(!item.popup)
+		{
+			QAction *action = bar->addAction(text);
+			action->setEnabled(!disabled(item));
+			QObject::connect(action, &QAction::triggered, bar, [=] {
+				if(i < menu->items.size())
+					chosen(menu->items[i].id);
+			});
+			continue;
+		}
+		QMenu *sub = bar->addMenu(text);
+		sub->menuAction()->setEnabled(!disabled(item));
 		QObject::connect(sub, &QMenu::aboutToShow, sub, [=] {
 			FromQt([=] {
+				SendMessage(frame, WM_INITMENU, reinterpret_cast<WPARAM>(menu), 0);
+				SendMessage(frame, WM_MENUSELECT, i | (MF_POPUP << 16), reinterpret_cast<LPARAM>(menu));
 				if(auto wnd = dynamic_cast<CFrameWnd *>(CWnd::FromHandlePermanent(frame)))
-					UpdateMenuItems(popup, wnd);
+					UpdateMenuItems(menu->items[i].popup, wnd);
 			});
-			FillMenu(sub, popup, frame, chosen, true);
+			FillMenu(sub, menu->items[i].popup, frame, chosen, true);
 		});
 		QObject::connect(sub, &QMenu::aboutToHide, sub, [=] {
 			if(auto window = qobject_cast<QMainWindow *>(Widget(frame)))
@@ -1300,6 +1360,16 @@ QString LoadStringResource(UINT id)
 
 HRSRC FindResource(HMODULE, LPCTSTR name, LPCTSTR type)
 {
+	if(!IS_INTRESOURCE(type) && !std::wcscmp(type, RT_DIALOG_LAYOUT))
+	{
+		static FileResource layout;
+		const DialogTemplate *tmpl = FindDialogTemplate(static_cast<int>(reinterpret_cast<uintptr_t>(name)));
+		if(!tmpl || !tmpl->layout)
+			return nullptr;
+		layout.data = reinterpret_cast<const unsigned char *>(tmpl->layout);
+		layout.end = reinterpret_cast<const unsigned char *>(tmpl->layout + 4 * tmpl->numLayoutItems);
+		return reinterpret_cast<HRSRC>(&layout);
+	}
 	const std::string typeName = IS_INTRESOURCE(type) ? (type == RT_BITMAP ? "BITMAP" : "") : QString::fromWCharArray(type).toStdString();
 	return reinterpret_cast<HRSRC>(const_cast<FileResource *>(FindFile(static_cast<int>(reinterpret_cast<uintptr_t>(name)), typeName.c_str())));
 }
@@ -1323,18 +1393,22 @@ SIZE_T GlobalSize(HGLOBAL mem) { return mem ? static_cast<Block *>(mem)->data.si
 
 static std::vector<HGLOBAL> g_clipboardBlocks;
 static std::unique_ptr<QMimeData> g_clipboardNew;
-static std::map<UINT, QString> g_clipboardFormats{{CF_WAVE, "audio/x-wav"}};
+static std::map<UINT, QString> &ClipboardFormats()
+{
+	static std::map<UINT, QString> formats{{CF_WAVE, "audio/x-wav"}};  // Already needed before main()
+	return formats;
+}
 
 UINT RegisterClipboardFormat(LPCTSTR name)
 {
 	const QString mime = "application/x-openmpt-" + QString::fromLatin1(FromWide(name).toUtf8().toPercentEncoding());
-	for(const auto &[id, known] : g_clipboardFormats)
+	for(const auto &[id, known] : ClipboardFormats())
 	{
 		if(known == mime)
 			return id;
 	}
-	const UINT id = 0xC000u + static_cast<UINT>(g_clipboardFormats.size());
-	g_clipboardFormats[id] = mime;
+	const UINT id = 0xC000u + static_cast<UINT>(ClipboardFormats().size());
+	ClipboardFormats()[id] = mime;
 	return id;
 }
 static const QMimeData *ClipboardContent() { return g_clipboardNew ? g_clipboardNew.get() : QApplication::clipboard()->mimeData(); }
@@ -1345,8 +1419,8 @@ BOOL IsClipboardFormatAvailable(UINT format)
 		return FALSE;
 	if(format == CF_UNICODETEXT || format == CF_TEXT)
 		return data->hasText();
-	const auto it = g_clipboardFormats.find(format);
-	return it != g_clipboardFormats.end() && data->hasFormat(it->second);
+	const auto it = ClipboardFormats().find(format);
+	return it != ClipboardFormats().end() && data->hasFormat(it->second);
 }
 BOOL OpenClipboard(HWND) { return TRUE; }
 BOOL EmptyClipboard() { g_clipboardNew = std::make_unique<QMimeData>(); return TRUE; }
@@ -1371,7 +1445,7 @@ HANDLE GetClipboardData(UINT format)
 		block->data.assign(reinterpret_cast<const char *>(text.c_str()), reinterpret_cast<const char *>(text.c_str() + text.size() + 1));
 	} else
 	{
-		const QByteArray bytes = (format == CF_TEXT) ? data->text().toLocal8Bit() : data->data(g_clipboardFormats[format]);
+		const QByteArray bytes = (format == CF_TEXT) ? data->text().toLocal8Bit() : data->data(ClipboardFormats()[format]);
 		block->data.assign(bytes.begin(), bytes.end());
 		if(format == CF_TEXT)
 			block->data.push_back(0);
@@ -1389,7 +1463,7 @@ HANDLE SetClipboardData(UINT format, HANDLE mem)
 	else if(format == CF_TEXT)
 		g_clipboardNew->setText(QString::fromLocal8Bit(data.data(), static_cast<qsizetype>(::strnlen(data.data(), data.size()))));
 	else
-		g_clipboardNew->setData(g_clipboardFormats[format], QByteArray{data.data(), static_cast<qsizetype>(data.size())});
+		g_clipboardNew->setData(ClipboardFormats()[format], QByteArray{data.data(), static_cast<qsizetype>(data.size())});
 	g_clipboardBlocks.push_back(mem);
 	return mem;
 }

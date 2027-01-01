@@ -15,6 +15,7 @@ find_package(Python3 REQUIRED COMPONENTS Interpreter)
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(CODECS REQUIRED IMPORTED_TARGET zlib libmpg123 ogg vorbis vorbisfile)
 pkg_check_modules(TBB REQUIRED IMPORTED_TARGET tbb)  # Parallel algorithms of the C++ library
+pkg_check_modules(XCB REQUIRED IMPORTED_TARGET xcb)  # Windows of plugins
 pkg_check_modules(PULSE REQUIRED IMPORTED_TARGET libpulse libpulse-simple)
 
 get_filename_component(ROOT ${CMAKE_CURRENT_SOURCE_DIR} DIRECTORY)
@@ -40,6 +41,8 @@ file(GLOB ENGINE ${ROOT}/common/*.cpp ${ROOT}/soundlib/*.cpp ${ROOT}/soundlib/pl
 	${ROOT}/sounddsp/*.cpp ${ROOT}/unarchiver/*.cpp ${ROOT}/misc/*.cpp ${ROOT}/src/openmpt/*/*.cpp ${ROOT}/tracklib/*.cpp
 	${ROOT}/include/pitch-detection/src/*.cpp)
 set_source_files_properties(${ADAPTED}/mptrack/plugins/MidiInOut.cpp PROPERTIES INCLUDE_DIRECTORIES ${ROOT}/mptrack/plugins)
+list(REMOVE_ITEM ENGINE ${ROOT}/soundlib/plugins/PluginManager.cpp)
+set_source_files_properties(${ADAPTED}/soundlib/plugins/PluginManager.cpp PROPERTIES INCLUDE_DIRECTORIES ${ROOT}/soundlib/plugins)
 foreach(name SoundDevicePulseaudio SoundDevicePulseSimple)
 	list(REMOVE_ITEM ENGINE ${ROOT}/src/openmpt/sounddevice/${name}.cpp)
 	set_source_files_properties(${ADAPTED}/openmpt/sounddevice/${name}.cpp PROPERTIES INCLUDE_DIRECTORIES ${ROOT}/src/openmpt/sounddevice)
@@ -47,32 +50,33 @@ endforeach()
 
 # User interface, original
 set(TRACKER ColourEdit.cpp KeyConfigDlg.cpp Mpdlgs.cpp Mod2wave.cpp OPLInstrDlg.cpp PlugNotFoundDlg.cpp CloseMainDialog.cpp Autotune.cpp CleanupSong.cpp MoveFXSlotDialog.cpp SampleGenerator.cpp SampleTrimmer.cpp ScaleEnvPointsDlg.cpp tuningRatioMapWnd.cpp
-	view_com.cpp VSTEditor.cpp SampleEditorDialogs.cpp SampleConfigDlg.cpp MIDIMacroDialog.cpp Ctrl_com.cpp Ctrl_gen.cpp Ctrl_ins.cpp Ctrl_pat.cpp Ctrl_smp.cpp ColorPickerButton.cpp View_gen.cpp
+	view_com.cpp SampleEditorDialogs.cpp SampleConfigDlg.cpp MIDIMacroDialog.cpp Ctrl_com.cpp Ctrl_gen.cpp Ctrl_ins.cpp Ctrl_pat.cpp Ctrl_smp.cpp ColorPickerButton.cpp View_gen.cpp
 	AppendModule.cpp CDecimalSupport.cpp CImageListEx.cpp CommandSet.cpp DialogBase.cpp Draw_pat.cpp EffectInfo.cpp Globals.cpp HighDPISupport.cpp Image.cpp InputHandler.cpp
 	PatternClipboard.cpp
 	PatternEditorDialogs.cpp PatternFont.cpp PatternGotoDialog.cpp PluginComboBox.cpp Childfrm.cpp PSRatioCalc.cpp ProgressDialog.cpp Reporting.cpp Settings.cpp Mainbar.cpp MidiTransformer.cpp ModDocTemplate.cpp MPTHacks.cpp
 	ModConvert.cpp Modedit.cpp MIDIMapping.cpp PatternFindReplace.cpp MPTrackUtil.cpp EffectVis.cpp
-	StreamEncoderSettings.cpp Undo.cpp View_pat.cpp VstPresets.cpp)
+	StreamEncoderSettings.cpp Undo.cpp View_pat.cpp VstPresets.cpp
+	DefaultVstEditor.cpp ResizableDialog.cpp plugins/LFOPluginEditor.cpp plugins/MidiInOut.cpp plugins/MidiInOutEditor.cpp)
 list(TRANSFORM TRACKER PREPEND ${ROOT}/mptrack/)
 
 set(NATIVE mfc/gdiqt.cpp mfc/lists.cpp mfc/mfcqt.cpp mfc/NativeDialog.cpp mfc/panels.cpp mfc/sheet.cpp mfc/trackercompat.cpp mfc/tree.cpp mfc/win32qt.cpp)
 
 add_library(engine STATIC ${ENGINE})
 add_library(tracker OBJECT ${TRACKER} ${ADAPTED_SOURCES})
-add_executable(openmpt-native $<TARGET_OBJECTS:tracker> ${RESOURCES} ${NATIVE} app/main.cpp app/AppNative.cpp app/NotPorted.cpp)
-target_link_libraries(openmpt-native PRIVATE engine Qt6::Widgets atomic)
+add_executable(openmpt-native $<TARGET_OBJECTS:tracker> ${RESOURCES} ${NATIVE} app/main.cpp app/AppNative.cpp app/VstNative.cpp app/NotPorted.cpp)
+target_link_libraries(openmpt-native PRIVATE engine Qt6::Widgets atomic PkgConfig::XCB ${CMAKE_DL_LIBS})
 if(NATIVE_TESTS)
 	find_package(Qt6 REQUIRED COMPONENTS Test)
-	target_sources(openmpt-native PRIVATE app/BarTest.cpp app/MidiTest.cpp app/BankTest.cpp app/ExportTest.cpp app/PanelTest.cpp app/PatternTest.cpp app/SettingsTest.cpp)
+	target_sources(openmpt-native PRIVATE app/BarTest.cpp app/MidiTest.cpp app/BankTest.cpp app/ExportTest.cpp app/PanelTest.cpp app/PatternTest.cpp app/SettingsTest.cpp app/VstTest.cpp)
 	target_link_libraries(openmpt-native PRIVATE Qt6::Test)
 	target_compile_definitions(openmpt-native PRIVATE NATIVE_TESTS)
 endif()
 
 foreach(target engine tracker openmpt-native)
 	add_dependencies(${target} adapt)
-	target_compile_definitions(${target} PRIVATE MODPLUG_TRACKER MPT_WITH_MFC MPT_WITH_ZLIB MPT_WITH_MPG123 MPT_WITH_OGG MPT_WITH_VORBIS MPT_WITH_VORBISFILE
+	target_compile_definitions(${target} PRIVATE MODPLUG_TRACKER MPT_WITH_MFC MPT_WITH_VST MPT_WITH_ZLIB MPT_WITH_MPG123 MPT_WITH_OGG MPT_WITH_VORBIS MPT_WITH_VORBISFILE
 		MPT_WITH_PULSEAUDIO MPT_WITH_PULSEAUDIOSIMPLE)
-	target_include_directories(${target} PRIVATE ${ADAPTED} mfc ${ROOT} ${ROOT}/src ${ROOT}/common ${ROOT}/soundlib ${ROOT}/mptrack ${ROOT}/include ${ROOT}/include/SignalsmithStretch ${ROOT}/include/pitch-detection/include)
+	target_include_directories(${target} PRIVATE ${ADAPTED} mfc ${ROOT} ${ROOT}/src ${ROOT}/common ${ROOT}/soundlib ${ROOT}/mptrack ${ROOT}/mptrack/plugins ${ROOT}/include ${ROOT}/include/SignalsmithStretch ${ROOT}/include/pitch-detection/include)
 	target_compile_options(${target} PRIVATE $<IF:$<VERSION_LESS:$<CXX_COMPILER_VERSION>,13>,-fpermissive,-Wno-changes-meaning> -fno-strict-aliasing -fno-delete-null-pointer-checks)  # MFC allows GetSafeHwnd() without a window
 	target_link_libraries(${target} PRIVATE PkgConfig::CODECS PkgConfig::PULSE PkgConfig::TBB)
 endforeach()
@@ -119,9 +123,22 @@ foreach(name song midi)
 		ENVIRONMENT "QT_QPA_PLATFORM=offscreen;PULSE_SERVER=none:;XDG_CONFIG_HOME=${EXPORT};XDG_DATA_HOME=${MIDI}")
 	set_tests_properties(export_${name}_file PROPERTIES FIXTURES_REQUIRED export_${name})
 endforeach()
+# The same plugin with and without its own window
+set(PLUGINS ${CMAKE_CURRENT_BINARY_DIR}/testplugins)
+foreach(plugin TestWindow TestSliders)
+	add_library(${plugin} MODULE test/testplugin.cpp)
+	target_include_directories(${plugin} PRIVATE ${ROOT} ${ROOT}/src ${ROOT}/mptrack/plugins)
+	target_link_libraries(${plugin} PRIVATE PkgConfig::XCB)
+	set_target_properties(${plugin} PROPERTIES PREFIX "" LIBRARY_OUTPUT_DIRECTORY ${PLUGINS})
+endforeach()
+target_compile_definitions(TestSliders PRIVATE NO_EDITOR)
+add_test(NAME plugins COMMAND openmpt-native --vsttest ${SONG})
+set_tests_properties(plugins PROPERTIES FIXTURES_REQUIRED song
+	ENVIRONMENT "QT_QPA_PLATFORM=offscreen;PULSE_SERVER=none:;XDG_CONFIG_HOME=${PLUGINS}/config;XDG_DATA_HOME=${PLUGINS}/config;NATIVE_TEST_PLUGINS=${PLUGINS}")
 add_test(NAME settings COMMAND openmpt-native --settingstest ${SONG})
-set_tests_properties(dialog patterns panel_samples panel_instruments bars settings PROPERTIES FIXTURES_REQUIRED song
-	ENVIRONMENT "QT_QPA_PLATFORM=offscreen;PULSE_SERVER=none:;XDG_CONFIG_HOME=${CMAKE_CURRENT_BINARY_DIR}/testconfig;XDG_DATA_HOME=${CMAKE_CURRENT_BINARY_DIR}/testconfig")
+foreach(test dialog patterns panel_samples panel_instruments bars settings)
+	set(CONFIG ${CMAKE_CURRENT_BINARY_DIR}/testconfig/${test})  # The tests can run at the same time
+	set_tests_properties(${test} PROPERTIES FIXTURES_REQUIRED song
+		ENVIRONMENT "QT_QPA_PLATFORM=offscreen;PULSE_SERVER=none:;XDG_CONFIG_HOME=${CONFIG};XDG_DATA_HOME=${CONFIG}")
+endforeach()
 set_tests_properties(song PROPERTIES FIXTURES_SETUP song)
-set_tests_properties(dialog PROPERTIES RESOURCE_LOCK config)
-set_tests_properties(patterns panel_samples panel_instruments bars settings PROPERTIES RESOURCE_LOCK config)

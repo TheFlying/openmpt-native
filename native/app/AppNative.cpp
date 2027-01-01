@@ -15,7 +15,6 @@
 #include "MidiDeviceManager.h"
 #include "MPTrackWine.h"
 #include "Mptrack.h"
-#include "ResizableDialog.h"
 #include "TrackerSettings.h"
 #include "TuningDialog.h"
 #include "WineSoundDeviceStub.h"
@@ -99,6 +98,7 @@ MidiDeviceManager &MidiDeviceManager::Instance()
 	return instance;
 }
 std::vector<MidiPortInfo> MidiDeviceManager::EnumerateInputPorts() { return {}; }
+std::vector<MidiPortInfo> MidiDeviceManager::EnumerateOutputPorts() { return {}; }
 void MidiDeviceManager::UpdateSyncPoint(int64, uint64, double, uint32) {}
 std::unique_ptr<MidiInputHandle> MidiDeviceManager::OpenInput(MidiPortID, IMidiInputCallback *) { return nullptr; }
 MidiInputHandle::~MidiInputHandle() {}
@@ -111,17 +111,6 @@ MidiPortInfo MidiDeviceManager::GetPortInfo(const MidiOutputHandle &) const { re
 MidiPortID MidiDeviceManager::FindInputPort(const MidiPortInfo &port) { return port.id; }
 MidiPortID MidiDeviceManager::FindOutputPort(const MidiPortInfo &port) { return port.id; }
 MidiPortID MidiDeviceManager::FindPort(const MidiPortInfo &port, bool) { return port.id; }
-
-// Not ported yet: moving the controls when the size changes. The dialogs keep their original size.
-BEGIN_MESSAGE_MAP(ResizableDialog, DialogBase)
-END_MESSAGE_MAP()
-ResizableDialog::ResizableDialog(UINT id, CWnd *parent)
-	: DialogBase{id, parent}
-{
-}
-BOOL ResizableDialog::OnInitDialog() { return DialogBase::OnInitDialog(); }
-void ResizableDialog::PostNcDestroy() { DialogBase::PostNcDestroy(); }
-void ResizableDialog::ResizeDynamicLayout() {}
 
 ////////////////////////////////////////////////////////////////////////////////
 // File dialogs of the desktop

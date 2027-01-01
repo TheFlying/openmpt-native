@@ -13,6 +13,7 @@
 #include <QStyleOption>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMenuBar>
 #include <QListWidget>
 #include <QPlainTextEdit>
 #include <QProgressBar>
@@ -156,6 +157,8 @@ static QWidget *CreateWidget(const DialogControl &c, QWidget *parent)
 		}
 		auto edit = new QLineEdit{parent};
 		edit->setReadOnly(c.style & 0x800);
+		if((c.style & 0x800) && !(c.style & WS_BORDER))
+			edit->setStyleSheet("border: none; background: transparent;");
 		edit->setAlignment((c.style & 3) == 2 ? Qt::AlignRight : (c.style & 3) == 1 ? Qt::AlignHCenter : Qt::AlignLeft);
 		edit->setMaxLength(30000);  // Windows default
 		return edit;
@@ -270,7 +273,7 @@ ControlHost *CreateNativeControl(const DialogControl &c, QWidget *parent)
 {
 	QWidget *widget = CreateWidget(c, parent);
 	QFont font = parent->font();
-	if(!dynamic_cast<NativeDialog *>(parent))
+	if(!dynamic_cast<NativeDialog *>(parent) && !dynamic_cast<NativeDialog *>(parent->parentWidget()))
 		font.setPixelSize(12);  // Controls outside of dialogs
 	widget->setFont(font);
 	if(auto combo = qobject_cast<QComboBox *>(widget); combo && combo->isEditable())
@@ -296,6 +299,13 @@ ControlHost *CreateNativeControl(const DialogControl &c, QWidget *parent)
 		QObject::connect(slider, &QSlider::valueChanged, host, [host, slider](int value) {
 			if(ControlHost *dialog = ControlHost::Of(GetParent(host->Handle())))
 				dialog->DispatchEvent(slider->orientation() == Qt::Vertical ? WM_VSCROLL : WM_HSCROLL, static_cast<WPARAM>(MAKELONG(SB_THUMBTRACK, value)), reinterpret_cast<LPARAM>(host->Handle()));
+		});
+	}
+	if(auto bar = qobject_cast<QScrollBar *>(widget))
+	{
+		ConnectScrollBar(bar, host, [host, bar](UINT code, int pos) {
+			if(ControlHost *dialog = ControlHost::Of(GetParent(host->Handle())))
+				dialog->DispatchEvent(bar->orientation() == Qt::Vertical ? WM_VSCROLL : WM_HSCROLL, static_cast<WPARAM>(MAKELONG(code, pos)), reinterpret_cast<LPARAM>(host->Handle()));
 		});
 	}
 	return host;
@@ -384,6 +394,36 @@ NativeDialog::NativeDialog(const DialogTemplate &tmpl, QWidget *parent)
 	}
 	for(QLabel *label : mnemonicLabels)
 		label->setText(label->text().remove('&'));
+}
+
+QMenuBar *NativeDialog::MenuBar(bool create)
+{
+	if(m_menuBar || !create)
+		return m_menuBar;
+	const QObjectList controls = children();
+	m_client = new QWidget{this};
+	for(QObject *control : controls)
+	{
+		if(auto widget = qobject_cast<QWidget *>(control); widget && !widget->isWindow())
+		{
+			const bool hidden = widget->isHidden();
+			widget->setParent(m_client);
+			widget->setVisible(!hidden);
+		}
+	}
+	m_menuBar = new QMenuBar{this};
+	m_menuBar->setNativeMenuBar(false);
+	m_client->show();
+	m_menuBar->show();
+	return m_menuBar;
+}
+void NativeDialog::Arrange()
+{
+	if(!m_menuBar)
+		return;
+	const int height = m_menuBar->sizeHint().height();
+	m_menuBar->setGeometry(0, 0, width(), height);
+	m_client->setGeometry(0, height, width(), std::max(0, this->height() - height));
 }
 
 void NativeDialog::reject()

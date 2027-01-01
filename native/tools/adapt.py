@@ -36,23 +36,6 @@ SUBSTITUTIONS = {
     ],
     "mptrack/OPLExport.cpp": [('mpt::PathString::FromNative(MPT_TFORMAT(" ({})")', 'mpt::PathString::FromWide(MPT_TFORMAT(" ({})")')],
     # Not ported yet: windows of plugins
-    "mptrack/plugins/MidiInOut.cpp": [
-        ("""	// Update selection in editor
-	MidiInOutEditor *editor = dynamic_cast<MidiInOutEditor *>(GetEditor());
-	if(editor != nullptr)
-	{
-		editor->SetCurrentDevice(true, m_inputDevice.id);
-		editor->SetCurrentDevice(false, m_outputDevice.id);
-	}
-""", ""),
-        ("		return new MidiInOutEditor(*this);\n", '		AfxNotImplemented("MidiInOutEditor");\n'),
-        ("""		MidiInOutEditor *editor = dynamic_cast<MidiInOutEditor *>(GetEditor());
-		if(editor != nullptr)
-		{
-			Reporting::Error("MIDI device cannot be opened. Is it open in another application?", "MIDI Input / Output", editor);
-		}
-""", ""),
-    ],
     "mptrack/mod2midi.cpp": [('mpt::PathString::FromNative(MPT_TFORMAT(" ({})")', 'mpt::PathString::FromWide(MPT_TFORMAT(" ({})")')],
     # Selecting the old pen again relies on HGDIOBJ being void *
     "mptrack/Ctrl_seq.cpp": [("HGDIOBJ oldPen = dc.SelectStockObject(DC_PEN);", "HGDIOBJ oldPen = dc.SelectObject(::GetStockObject(DC_PEN));")],
@@ -170,6 +153,30 @@ SUBSTITUTIONS = {
     "src/mpt/textfile/textfile.hpp": [("result = encoding::locale;", "result = encoding{encoding::type::utf8, encoding::header::none};")],
 }
 
+
+# Plugins are shared libraries for Linux. yabridge turns Windows plugins into those.
+BRIDGE = ('#include "../pluginBridge/BridgeWrapper.h"', '#include "NativeBridge.h"')
+SUBSTITUTIONS["mptrack/Vstplug.cpp"] = [
+    BRIDGE,
+    ("#elif MPT_OS_GENERIC_UNIX", "#else"),
+    ('#elif !defined(CPPCHECK)\n#error Platform-specific code missing\n', ""),
+    ("		if(HasEditor())\n			return new COwnerVstEditor", "		if(HasEditor() && CanShowPluginWindow())\n			return new COwnerVstEditor"),
+]
+SUBSTITUTIONS["soundlib/plugins/PluginManager.cpp"] = [('#include "../../pluginBridge/BridgeWrapper.h"', BRIDGE[1])]
+SUBSTITUTIONS["mptrack/VSTEditor.cpp"] = [
+    ('#include "Vstplug.h"', '#include "Vstplug.h"\n#include "NativeBridge.h"'),
+    ("0, 0, m_plugWindow.m_hWnd, 0);", "0, 0, PluginParentWindow(m_plugWindow.m_hWnd, vstPlug.GetDefaultEffectName()), 0);"),
+    ("	m_height = contentHeight;\n", "	m_height = contentHeight;\n	const CSize area = PluginAreaSize(m_plugWindow.m_hWnd, contentWidth, contentHeight);\n	contentWidth = area.cx;\n	contentHeight = area.cy;\n"),
+]
+SUBSTITUTIONS["mptrack/AbstractVstEditor.cpp"] = [("mpt::PathString::FromNative(fileName.data())", "mpt::PathString::FromWide(fileName.data())")]
+SUBSTITUTIONS["mptrack/SelectPluginDialog.cpp"] = [
+    BRIDGE,
+    ('.DefaultExtension(U_("dll"))', '.DefaultExtension(U_("so"))'),
+    ('U_("VST Plugins|*.dll;*.vst3||")', 'U_("VST Plugins|*.so||")'),
+    ('P_(".dll")', 'P_(".so")'),
+    (".WorkingDirectory(TrackerSettings::Instance().PathPlugins.GetWorkingDir())", ".WorkingDirectory(PluginFolder(TrackerSettings::Instance().PathPlugins.GetWorkingDir()))"),
+    ("BrowseForFolder dlg(TrackerSettings::Instance().PathPlugins.GetWorkingDir(),", "BrowseForFolder dlg(PluginFolder(TrackerSettings::Instance().PathPlugins.GetWorkingDir()),"),
+]
 
 # The sound thread waited for the sound server while it held the lock of the song, and took it again right afterwards.
 # Anything else that needs the song, such as playing or importing an instrument, could wait for seconds.

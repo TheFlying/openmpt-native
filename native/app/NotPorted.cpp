@@ -19,24 +19,8 @@ void np_8() { AfxNotImplemented("QuickStartDlg::UpdateHeight"); }
 void np_9() { AfxNotImplemented("UpdateToolTip::ShowUpdate"); }
 [[noreturn]] void np_10() __asm__("_ZN14CTempoSwingDlgC1EP4CWndRK10TempoSwingR10CSoundFilet");
 void np_10() { AfxNotImplemented("CTempoSwingDlg::CTempoSwingDlg"); }
-[[noreturn]] void np_11() __asm__("_ZN15LFOPluginEditorC1ER9LFOPlugin");
-void np_11() { AfxNotImplemented("LFOPluginEditor::LFOPluginEditor"); }
-[[noreturn]] void np_12() __asm__("_ZN16CSelectPluginDlg12VerifyPluginEP12VSTPluginLibP4CWnd");
-void np_12() { AfxNotImplemented("CSelectPluginDlg::VerifyPlugin"); }
-[[noreturn]] void np_13() __asm__("_ZN16CSelectPluginDlgC1EP7CModDochP4CWnd");
-void np_13() { AfxNotImplemented("CSelectPluginDlg::CSelectPluginDlg"); }
-[[noreturn]] void np_14() __asm__("_ZN16CSelectPluginDlgD1Ev");
-void np_14() { AfxNotImplemented("CSelectPluginDlg::~CSelectPluginDlg"); }
-[[noreturn]] void np_15() __asm__("_ZN17CDefaultVstEditorC1ER10IMixPlugin");
-void np_15() { AfxNotImplemented("CDefaultVstEditor::CDefaultVstEditor"); }
 [[noreturn]] void np_16() __asm__("_ZN17MidiDeviceManager17CheckDeviceStatusERK15MidiInputHandle");
 void np_16() { AfxNotImplemented("MidiDeviceManager::CheckDeviceStatus"); }
-[[noreturn]] void np_17() __asm__("_ZN18CAbstractVstEditor13GetLearnMacroEv");
-void np_17() { AfxNotImplemented("CAbstractVstEditor::GetLearnMacro"); }
-[[noreturn]] void np_18() __asm__("_ZN18CAbstractVstEditor13SetLearnMacroEi");
-void np_18() { AfxNotImplemented("CAbstractVstEditor::SetLearnMacro"); }
-[[noreturn]] void np_19() __asm__("_ZN18CAbstractVstEditor8SetTitleEv");
-void np_19() { AfxNotImplemented("CAbstractVstEditor::SetTitle"); }
 [[noreturn]] void np_20() __asm__("_ZN18CChannelManagerDlg11SetDocumentEP7CModDoc");
 void np_20() { AfxNotImplemented("CChannelManagerDlg::SetDocument"); }
 [[noreturn]] void np_21() __asm__("_ZN18CChannelManagerDlg20sharedInstanceCreateEv");
@@ -63,7 +47,5 @@ extern "C" void *const np_vtable32[128] __asm__("_ZTV15CFindReplaceTab");
 void *const np_vtable32[128]{};
 extern "C" void *const np_vtable33[128] __asm__("_ZTV9CAboutDlg");
 void *const np_vtable33[128]{};
-[[noreturn]] void np_30() __asm__("_ZN18CAbstractVstEditor9SetupMenuEb");
-void np_30() { AfxNotImplemented("CAbstractVstEditor::SetupMenu"); }
 extern "C" void *const np_vtable34[128] __asm__("_ZTV13QuickStartDlg");
 void *const np_vtable34[128]{};

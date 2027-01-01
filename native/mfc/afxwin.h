@@ -408,6 +408,7 @@ inline void AfxCallCommand(T *self, Tret (Tbase::*func)()) { (self->*func)(); }
 #define ON_WM_CREATE() AFX_WM_(WM_CREATE, result = self->OnCreate(reinterpret_cast<LPCREATESTRUCT>(l));)
 #define ON_WM_DESTROY() AFX_WM_(WM_DESTROY, self->OnDestroy();)
 #define ON_WM_CLOSE() AFX_WM_(WM_CLOSE, self->OnClose();)
+#define ON_WM_MOVE() AFX_WM_(WM_MOVE, self->OnMove(static_cast<int>(static_cast<short>(LOWORD(l))), static_cast<int>(static_cast<short>(HIWORD(l))));)
 #define ON_WM_SIZE() AFX_WM_(WM_SIZE, self->OnSize(static_cast<UINT>(w), LOWORD(l), HIWORD(l));)
 #define ON_WM_PAINT() AFX_WM_(WM_PAINT, self->OnPaint();)
 #define ON_WM_ERASEBKGND() AFX_WM_(WM_ERASEBKGND, result = self->OnEraseBkgnd(CDC::FromHandle(reinterpret_cast<HDC>(w)));)
@@ -441,9 +442,11 @@ inline void AfxCallCommand(T *self, Tret (Tbase::*func)()) { (self->*func)(); }
 #define ON_WM_SYSCOMMAND() AFX_WM_(WM_SYSCOMMAND, self->OnSysCommand(static_cast<UINT>(w), l);)
 #define ON_WM_QUERYENDSESSION() AFX_WM_(WM_QUERYENDSESSION, result = self->OnQueryEndSession();)
 #define ON_WM_DEVICECHANGE() AFX_WM_(WM_DEVICECHANGE, result = self->OnDeviceChange(static_cast<UINT>(w), static_cast<DWORD_PTR>(l));)
+#define ON_WM_INITMENU() AFX_WM_(WM_INITMENU, self->OnInitMenu(CMenu::FromHandle(reinterpret_cast<HMENU>(w)));)
+#define ON_WM_MENUSELECT() AFX_WM_(WM_MENUSELECT, self->OnMenuSelect(LOWORD(w), HIWORD(w), reinterpret_cast<HMENU>(l));)
 #define ON_WM_DROPFILES() AFX_WM_(WM_DROPFILES, self->OnDropFiles(reinterpret_cast<HDROP>(w));)
 #define ON_WM_MDIACTIVATE() AFX_WM_(WM_MDIACTIVATE, self->OnMDIActivate(self->m_hWnd == reinterpret_cast<HWND>(l), CWnd::FromHandle(reinterpret_cast<HWND>(l)), CWnd::FromHandle(reinterpret_cast<HWND>(w)));)
-#define ON_WM_GETMINMAXINFO() AFX_WM_(0x24, self->OnGetMinMaxInfo(reinterpret_cast<MINMAXINFO *>(l));)
+#define ON_WM_GETMINMAXINFO() AFX_WM_(WM_GETMINMAXINFO, self->OnGetMinMaxInfo(reinterpret_cast<MINMAXINFO *>(l));)
 #define ON_WM_NCACTIVATE() AFX_WM_(WM_NCACTIVATE, result = self->OnNcActivate(static_cast<BOOL>(w));)
 #define ON_WM_NCPAINT() AFX_WM_(WM_NCPAINT, self->OnNcPaint();)
 #define ON_WM_NCHITTEST() AFX_WM_(WM_NCHITTEST, result = self->OnNcHitTest(AFX_PT_);)
@@ -793,6 +796,7 @@ public:
 	void Invalidate(BOOL erase = TRUE) { ::InvalidateRect(m_hWnd, nullptr, erase); }
 	void InvalidateRect(const RECT *rect, BOOL erase = TRUE) { ::InvalidateRect(m_hWnd, rect, erase); }
 	void UpdateWindow() { ::UpdateWindow(m_hWnd); }
+	BOOL GetUpdateRect(RECT *, BOOL = FALSE) { return FALSE; }  // Only asked for plugins in the bridge
 	BOOL RedrawWindow(const RECT *rect = nullptr, CRgn * = nullptr, UINT = RDW_INVALIDATE | RDW_UPDATENOW | RDW_ERASE) { InvalidateRect(rect); return TRUE; }
 	void SetRedraw(BOOL redraw = TRUE);
 	void ScrollWindow(int dx, int dy, const RECT *rect = nullptr, const RECT *clip = nullptr);
@@ -832,7 +836,11 @@ public:
 	BOOL UpdateData(BOOL saveAndValidate = TRUE);
 	virtual void ResizeDynamicLayout() {}
 	CMFCDynamicLayout *GetDynamicLayout() { return nullptr; }
+	void EnableDynamicLayout(BOOL = TRUE) {}
 	void OnGetMinMaxInfo(MINMAXINFO *) { Default(); }
+	void OnInitMenu(CMenu *) { Default(); }
+	void OnMove(int, int) { Default(); }
+	void OnMenuSelect(UINT, UINT, HMENU) { Default(); }
 	virtual void DoDataExchange(CDataExchange *) {}
 	virtual BOOL OnGesturePan(CPoint, CPoint) { return FALSE; }
 	virtual BOOL OnGestureZoom(CPoint, long) { return FALSE; }
@@ -987,7 +995,17 @@ public:
 };
 class CCheckListBox : public CListBox { public: void SetCheck(int index, int check); int GetCheck(int index) const; };
 
-class CScrollBar : public CWnd { };
+class CScrollBar : public CWnd
+{
+public:
+	BOOL Create(DWORD style, const RECT &rect, CWnd *parent, UINT id) { return CWnd::Create(L"ScrollBar", nullptr, style, rect, parent, id); }
+	int GetScrollPos() const { return CWnd::GetScrollPos(SB_CTL); }
+	int SetScrollPos(int pos, BOOL redraw = TRUE) { return CWnd::SetScrollPos(SB_CTL, pos, redraw); }
+	void SetScrollRange(int min, int max, BOOL redraw = TRUE) { CWnd::SetScrollRange(SB_CTL, min, max, redraw); }
+	void GetScrollRange(int *min, int *max) const { CWnd::GetScrollRange(SB_CTL, min, max); }
+	BOOL GetScrollInfo(SCROLLINFO *info, UINT mask = SIF_ALL) { return CWnd::GetScrollInfo(SB_CTL, info, mask); }
+	BOOL SetScrollInfo(SCROLLINFO *info, BOOL redraw = TRUE) { return CWnd::SetScrollInfo(SB_CTL, info, redraw); }
+};
 class CSpinButtonCtrl : public CWnd
 {
 public:
@@ -1002,6 +1020,7 @@ public:
 class CSliderCtrl : public CWnd
 {
 public:
+	BOOL Create(DWORD style, const RECT &rect, CWnd *parent, UINT id) { return CWnd::Create(L"msctls_trackbar32", nullptr, style, rect, parent, id); }
 	int GetPos() const;
 	void SetPos(int pos);
 	void SetRange(int min, int max, BOOL redraw = FALSE);
@@ -1155,8 +1174,14 @@ public:
 ////////////////////////////////////////////////////////////////////////////////
 // Dialogs
 
-struct MoveSettings { int x = 0, y = 0; };
-struct SizeSettings { int cx = 0, cy = 0; };
+struct MoveSettings
+{
+	int m_nXRatio = 0, m_nYRatio = 0;
+	BOOL IsHorizontal() const { return m_nXRatio != 0; }
+	BOOL IsVertical() const { return m_nYRatio != 0; }
+	BOOL IsNone() const { return !m_nXRatio && !m_nYRatio; }
+};
+struct SizeSettings : MoveSettings { };
 class CMFCDynamicLayout : public CObject
 {
 public:
@@ -1167,12 +1192,29 @@ public:
 	static MoveSettings MoveVertical(int r) { return {0, r}; }
 	static MoveSettings MoveHorizontalAndVertical(int x, int y) { return {x, y}; }
 	static SizeSettings SizeNone() { return {}; }
-	static SizeSettings SizeHorizontal(int r) { return {r, 0}; }
-	static SizeSettings SizeVertical(int r) { return {0, r}; }
-	static SizeSettings SizeHorizontalAndVertical(int x, int y) { return {x, y}; }
+	static SizeSettings SizeHorizontal(int r) { return {{r, 0}}; }
+	static SizeSettings SizeVertical(int r) { return {{0, r}}; }
+	static SizeSettings SizeHorizontalAndVertical(int x, int y) { return {{x, y}}; }
 	BOOL AddItem(HWND, MoveSettings, SizeSettings) { return TRUE; }
 };
-class CMFCDynamicLayoutData { };
+class CMFCDynamicLayoutData
+{
+public:
+	struct Item { MoveSettings m_moveSettings; SizeSettings m_sizeSettings; };
+	BOOL ReadResource(void *data, UINT size);
+protected:
+	struct ItemList
+	{
+		std::vector<Item> items;
+		POSITION GetHeadPosition() const { return items.empty() ? nullptr : reinterpret_cast<POSITION>(uintptr_t(1)); }
+		const Item &GetNext(POSITION &pos) const
+		{
+			const auto index = reinterpret_cast<uintptr_t>(pos);
+			pos = index < items.size() ? reinterpret_cast<POSITION>(index + 1) : nullptr;
+			return items[index - 1];
+		}
+	} m_listCtrls;
+};
 
 class CDialog : public CWnd
 {
@@ -1198,6 +1240,8 @@ public:
 
 protected:
 	UINT m_templateID = 0;
+	LPCTSTR m_lpszTemplateName = nullptr;
+	bool m_modal = false;
 	CWnd *m_pParentWnd = nullptr;
 };
 struct CHOOSECOLOR { DWORD lStructSize = 0; HWND hwndOwner = nullptr; HINSTANCE hInstance = nullptr; COLORREF rgbResult = 0; COLORREF *lpCustColors = nullptr; DWORD Flags = 0; LPARAM lCustData = 0; void *lpfnHook = nullptr; LPCTSTR lpTemplateName = nullptr; };

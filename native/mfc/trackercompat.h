@@ -81,8 +81,14 @@ private:
 
 namespace OS::Windows
 {
-inline int GetProcessArchitecture() { return 0; }
-inline mpt::ustring Name(int) { return U_("amd64"); }
+enum class Architecture { x86, amd64, arm, arm64 };
+#if defined(__aarch64__)
+inline Architecture GetProcessArchitecture() { return Architecture::arm64; }
+inline mpt::ustring Name(Architecture) { return U_("arm64"); }
+#else
+inline Architecture GetProcessArchitecture() { return Architecture::amd64; }
+inline mpt::ustring Name(Architecture) { return U_("amd64"); }
+#endif
 }
 
 template <size_t N> auto ReadWinBuf(const wchar_t (&buf)[N]) { return mpt::StringBufRefImpl<std::wstring, const wchar_t>(buf, N); }

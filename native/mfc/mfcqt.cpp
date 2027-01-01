@@ -255,6 +255,9 @@ std::vector<ControlHost *> ControlHost::Children() const
 {
 	std::vector<ControlHost *> children;
 	CollectChildren(m_widget, children);
+	// Group boxes are behind the other controls for Qt, but the program expects the order of the template
+	if(dynamic_cast<NativeDialog *>(m_widget))
+		std::stable_sort(children.begin(), children.end(), [](const ControlHost *a, const ControlHost *b) { return a->m_order < b->m_order; });
 	return children;
 }
 ControlHost *ControlHost::Find(const QWidget *parent, int id)
@@ -537,7 +540,19 @@ bool ControlHost::eventFilter(QObject *object, QEvent *event)
 	case QEvent::Resize:
 		// Windows that are drawn by the program have scroll bars, see MfcWidget
 		if(!dynamic_cast<MfcWidget *>(m_widget))
-			DispatchEvent(WM_SIZE, m_widget->isMaximized() ? SIZE_MAXIMIZED : SIZE_RESTORED, MAKELPARAM(m_widget->width(), m_widget->height()));
+		{
+			const QWidget *client = m_widget;
+			if(auto dialog = dynamic_cast<NativeDialog *>(m_widget))
+			{
+				dialog->Arrange();
+				client = dialog->m_client;
+			}
+			DispatchEvent(WM_SIZE, m_widget->isMaximized() ? SIZE_MAXIMIZED : SIZE_RESTORED, MAKELPARAM(client->width(), client->height()));
+		}
+		break;
+	case QEvent::Move:
+		if(dynamic_cast<NativeDialog *>(m_widget) && m_widget->isWindow())
+			DispatchEvent(WM_MOVE, 0, MAKELPARAM(m_widget->x(), m_widget->y()));
 		break;
 	case QEvent::Show:
 	case QEvent::Hide:
@@ -652,6 +667,28 @@ bool ControlHost::eventFilter(QObject *object, QEvent *event)
 ////////////////////////////////////////////////////////////////////////////////
 // Windows that are drawn by the program
 
+void ConnectScrollBar(QScrollBar *bar, QObject *context, std::function<void(UINT, int)> send)
+{
+	QObject::connect(bar, &QScrollBar::actionTriggered, context, [=](int action) {
+		UINT code = SB_THUMBTRACK;
+		switch(action)
+		{
+		case QAbstractSlider::SliderSingleStepAdd: code = SB_LINEDOWN; break;
+		case QAbstractSlider::SliderSingleStepSub: code = SB_LINEUP; break;
+		case QAbstractSlider::SliderPageStepAdd: code = SB_PAGEDOWN; break;
+		case QAbstractSlider::SliderPageStepSub: code = SB_PAGEUP; break;
+		case QAbstractSlider::SliderToMinimum: code = SB_TOP; break;
+		case QAbstractSlider::SliderToMaximum: code = SB_BOTTOM; break;
+		}
+		const QPointer<QScrollBar> alive{bar};
+		send(code, code == SB_THUMBTRACK ? bar->sliderPosition() : 0);
+		// The program decides about the new position
+		if(alive)
+			bar->setSliderPosition(bar->value());
+	});
+	QObject::connect(bar, &QScrollBar::sliderReleased, context, [=] { send(SB_ENDSCROLL, 0); });
+}
+
 MfcWidget::MfcWidget(QWidget *parent)
 	: QAbstractScrollArea{parent}
 	, m_picture{1, 1, QImage::Format_RGB32}
@@ -666,25 +703,9 @@ MfcWidget::MfcWidget(QWidget *parent)
 	for(QScrollBar *bar : {horizontalScrollBar(), verticalScrollBar()})
 	{
 		const UINT message = bar == verticalScrollBar() ? WM_VSCROLL : WM_HSCROLL;
-		connect(bar, &QScrollBar::actionTriggered, this, [=, this](int action) {
-			UINT code = SB_THUMBTRACK;
-			switch(action)
-			{
-			case QAbstractSlider::SliderSingleStepAdd: code = SB_LINEDOWN; break;
-			case QAbstractSlider::SliderSingleStepSub: code = SB_LINEUP; break;
-			case QAbstractSlider::SliderPageStepAdd: code = SB_PAGEDOWN; break;
-			case QAbstractSlider::SliderPageStepSub: code = SB_PAGEUP; break;
-			case QAbstractSlider::SliderToMinimum: code = SB_TOP; break;
-			case QAbstractSlider::SliderToMaximum: code = SB_BOTTOM; break;
-			}
+		ConnectScrollBar(bar, this, [=, this](UINT code, int pos) {
 			if(ControlHost *host = ControlHost::Of(this))
-				host->DispatchEvent(message, static_cast<WPARAM>(MAKELONG(code, code == SB_THUMBTRACK ? bar->sliderPosition() : 0)));
-			// The program decides about the new position
-			bar->setSliderPosition(bar->value());
-		});
-		connect(bar, &QScrollBar::sliderReleased, this, [=, this] {
-			if(ControlHost *host = ControlHost::Of(this))
-				host->DispatchEvent(message, SB_ENDSCROLL);
+				host->DispatchEvent(message, static_cast<WPARAM>(MAKELONG(code, pos)));
 		});
 	}
 }
@@ -1237,6 +1258,8 @@ BOOL CWnd::CreateEx(DWORD exStyle, LPCTSTR className, LPCTSTR name, DWORD style,
 	const QByteArray type = FromWide(cs.lpszClass).toUtf8(), text = FromWide(cs.lpszName).toUtf8();
 	const auto known = std::find_if(std::begin(controls), std::end(controls), [&](const char *c) { return !type.compare(c, Qt::CaseInsensitive); });
 	QWidget *parentWidget = ToWidget(cs.hwndParent);
+	if(auto dialog = dynamic_cast<NativeDialog *>(parentWidget))
+		parentWidget = dialog->m_client;
 	ControlHost *host = nullptr;
 	if(!type.compare("Static", Qt::CaseInsensitive) && [&] { LRESULT result = 0; return FindHandler(AFX_MSGMAP_ENTRY::Message, WM_PAINT, 0, 0, 0, 0, result, false); }())
 	{
@@ -1451,17 +1474,24 @@ BOOL CWnd::SetMenu(CMenu *menu)
 {
 	ControlHost *host = ControlHost::Of(m_hWnd);
 	auto window = host ? qobject_cast<QMainWindow *>(host->m_widget) : nullptr;
-	if(!window)
+	auto dialog = host ? dynamic_cast<NativeDialog *>(host->m_widget) : nullptr;
+	if(!window && !dialog)
 		return FALSE;
+	const HMENU handle = menu ? menu->m_hMenu : nullptr;
+	if(dialog && handle == host->m_menu)
+		return TRUE;  // Done whenever a menu is about to open
+	QMenuBar *bar = window ? window->menuBar() : dialog->MenuBar(true);
 	if(host->m_menu)
-		std::erase(host->m_menu->bars, window->menuBar());
-	host->m_menu = menu ? menu->m_hMenu : nullptr;
-	window->menuBar()->clear();
+		std::erase(host->m_menu->bars, bar);
+	host->m_menu = handle;
+	bar->clear();
 	if(host->m_menu)
 	{
-		host->m_menu->bars.push_back(window->menuBar());
+		host->m_menu->bars.push_back(bar);
 		host->m_menu->Changed();
 	}
+	if(dialog)
+		dialog->Arrange();
 	return TRUE;
 }
 void CWnd::DragAcceptFiles(BOOL accept)
@@ -1476,6 +1506,8 @@ void CWnd::DragAcceptFiles(BOOL accept)
 static MfcWidget *ScrollWidget(HWND hwnd) { return IsWindow(hwnd) ? dynamic_cast<MfcWidget *>(ToWidget(hwnd)) : nullptr; }
 static QScrollBar *BarOf(HWND hwnd, int bar)
 {
+	if(bar == SB_CTL)
+		return IsWindow(hwnd) ? qobject_cast<QScrollBar *>(ToWidget(hwnd)) : nullptr;
 	MfcWidget *widget = ScrollWidget(hwnd);
 	return !widget ? nullptr : bar == SB_VERT ? widget->verticalScrollBar() : widget->horizontalScrollBar();
 }
@@ -1591,7 +1623,13 @@ LRESULT CWnd::WindowProc(UINT message, WPARAM wParam, LPARAM lParam)
 		if(lParam && OnNotify(wParam, lParam, &result))
 			return result;
 	} else if(FindHandler(AFX_MSGMAP_ENTRY::Message, message, 0, 0, wParam, lParam, result))
+	{
+		if(message == WM_SIZE && m_hWnd)
+			ResizeDynamicLayout();
 		return result;
+	}
+	if(message == WM_SIZE)
+		ResizeDynamicLayout();
 	return DefWindowProc(message, wParam, lParam);
 }
 
@@ -2026,7 +2064,16 @@ BOOL CDialog::Create(UINT id, CWnd *parent)
 		parent = m_pParentWnd ? m_pParentWnd : AfxGetMainWnd();
 	auto dialog = new NativeDialog{*tmpl, IsWindow(parent->GetSafeHwnd()) ? ToWidget(parent->m_hWnd) : nullptr};
 	SubclassWindow((new ControlHost{dialog, 0, tmpl->style, L"#32770"})->Handle());
+	dialog->setModal(m_modal);  // Some dialogs already show themselves in OnInitDialog
+	m_lpszTemplateName = MAKEINTRESOURCE(id);
 	OnInitDialog();
+	if(m_hWnd && (tmpl->style & WS_THICKFRAME))
+	{
+		MINMAXINFO info{};
+		SendMessage(WM_GETMINMAXINFO, 0, reinterpret_cast<LPARAM>(&info));
+		if(m_hWnd && info.ptMinTrackSize.x > 0)
+			dialog->setMinimumSize(info.ptMinTrackSize.x, info.ptMinTrackSize.y);
+	}
 	if(m_hWnd && (tmpl->style & WS_VISIBLE))
 		dialog->show();
 	return m_hWnd != nullptr;
@@ -2035,7 +2082,10 @@ BOOL CDialog::Create(UINT id, CWnd *parent)
 INT_PTR CDialog::DoModal()
 {
 	m_ended = false;
-	if(!Create(m_templateID, m_pParentWnd))
+	m_modal = true;
+	const BOOL created = Create(m_templateID, m_pParentWnd);
+	m_modal = false;
+	if(!created)
 		return -1;
 	auto dialog = static_cast<QDialog *>(ToWidget(m_hWnd));
 	const int result = m_ended ? m_endResult : dialog->exec();  // Some dialogs already know the answer while they open
@@ -2051,6 +2101,14 @@ void CDialog::EndDialog(int result)
 	m_endResult = result;
 	if(IsWindow(m_hWnd))
 		static_cast<QDialog *>(ToWidget(m_hWnd))->done(result);
+}
+
+BOOL CMFCDynamicLayoutData::ReadResource(void *data, UINT size)
+{
+	const int *values = static_cast<const int *>(data);
+	for(UINT i = 0; i + 4 <= size / sizeof(int); i += 4)
+		m_listCtrls.items.push_back({{values[i], values[i + 1]}, {{values[i + 2], values[i + 3]}}});
+	return TRUE;
 }
 
 BOOL CDialog::OnInitDialog()

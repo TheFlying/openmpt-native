@@ -23,6 +23,8 @@ struct DialogTemplate
 	const char *fontName;
 	const DialogControl *controls;
 	int numControls;
+	const int *layout;  // Movement (x, y) and growth (x, y) of the first controls in percent of the growth of the window
+	int numLayoutItems;
 };
 
 extern const DialogTemplate g_dialogTemplates[];

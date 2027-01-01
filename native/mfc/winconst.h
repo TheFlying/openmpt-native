@@ -1034,3 +1034,11 @@
 #define EM_LIMITTEXT 0xC5
 #define IDI_HAND MAKEINTRESOURCE(32513)
 #define Edit_LimitText(edit, length) ::SendMessage(edit, EM_SETLIMITTEXT, length, 0)
+#define WM_GETMINMAXINFO 0x24
+#define WM_INITMENU 0x116
+#define WM_MENUSELECT 0x11F
+#define OBJID_MENU (-3)
+#define TBS_AUTOTICKS 1
+#define ERROR_MOD_NOT_FOUND 126
+#define ERROR_DLL_INIT_FAILED 1114
+#define _MAX_PATH 260
