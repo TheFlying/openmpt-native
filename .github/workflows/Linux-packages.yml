@@ -1,6 +1,6 @@
 name: Linux packages
 
-# Builds packages of the native Linux version. They are attached to each run for 30 days.
+# Builds packages of the native Linux version, and of the same program for Android. They are attached to each run for 30 days.
 # "Run workflow" builds one kind or all of them, and puts them into a release if a tag is entered.
 # Publishing a release on the website builds all of them and attaches them, unless it has files already.
 
@@ -17,7 +17,7 @@ on:
       format:
         description: Package
         type: choice
-        options: [ all, appimage, arch, deb, rpm ]
+        options: [ all, appimage, arch, deb, rpm, android ]
         default: all
       arch:
         description: Processor
@@ -53,9 +53,9 @@ jobs:
         ARCH: ${{ inputs.arch || 'all' }}
       run: |
         jq -nc --arg format "$FORMAT" --arg arch "$ARCH" '{include: [
-          ("appimage", "arch", "deb", "rpm") as $f | ("x86_64", "aarch64") as $a
+          ("appimage", "arch", "deb", "rpm", "android") as $f | ("x86_64", "aarch64") as $a
           | select(($format == "all" or $format == $f) and ($arch == "all" or $arch == $a))
-          | {format: $f, arch: $a, runner: (if $a == "aarch64" then "ubuntu-24.04-arm" else "ubuntu-24.04" end)}
+          | {format: $f, arch: $a, runner: (if $a == "aarch64" and $f != "android" then "ubuntu-24.04-arm" else "ubuntu-24.04" end)}
         ]}' | sed 's/^/matrix=/' >> "$GITHUB_OUTPUT"
 
   build:
@@ -72,6 +72,9 @@ jobs:
         fetch-depth: 0  # The version contains the number of commits
         persist-credentials: false
     - name: Build
+      env:
+        ANDROID_KEY: ${{ matrix.format == 'android' && secrets.ANDROID_KEY || '' }}
+        ANDROID_KEY_PASSWORD: ${{ matrix.format == 'android' && secrets.ANDROID_KEY_PASSWORD || '' }}
       run: native/packaging/build.sh ${{ matrix.format }} ${{ matrix.arch }}
     - name: Install and start on clean systems
       run: native/packaging/test.sh ${{ matrix.format }} ${{ matrix.arch }}
@@ -80,6 +83,7 @@ jobs:
         name: ${{ matrix.format }}-${{ matrix.arch }}
         path: |
           native/build/packages/*.AppImage
+          native/build/packages/*.apk
           native/build/packages/*.deb
           native/build/packages/*.rpm
           native/build/packages/*.pkg.tar.*

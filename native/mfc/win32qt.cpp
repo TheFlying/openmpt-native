@@ -1746,7 +1746,11 @@ DWORD GetCurrentDirectory(DWORD size, char *buffer)
 	std::memcpy(buffer, path.constData(), static_cast<size_t>(path.size()) + 1);
 	return static_cast<DWORD>(path.size());
 }
+#ifdef __ANDROID__
+BOOL SetCurrentDirectory(const char *) { return TRUE; }  // The folder of the program would be of no use in file dialogs
+#else
 BOOL SetCurrentDirectory(const char *name) { return QDir::setCurrent(NativePath(name)); }
+#endif
 DWORD GetFileAttributes(const char *name)
 {
 	const QFileInfo info{NativePath(name)};
@@ -1924,6 +1928,13 @@ BOOL FindClose(HANDLE find) { if(find && find != INVALID_HANDLE_VALUE) delete st
 HRESULT SHGetFolderPath(HWND, int folder, HANDLE, DWORD, char *path)
 {
 	const auto location = (folder == CSIDL_APPDATA) ? QStandardPaths::GenericConfigLocation : (folder == CSIDL_LOCAL_APPDATA) ? QStandardPaths::GenericDataLocation : (folder == CSIDL_MYDOCUMENTS) ? QStandardPaths::DocumentsLocation : QStandardPaths::RuntimeLocation;
+#ifdef __ANDROID__
+	if(folder == CSIDL_MYDOCUMENTS)  // Qt returns a folder that other programs cannot see
+	{
+		std::strcpy(path, "/storage/emulated/0/Documents");
+		return S_OK;
+	}
+#endif
 	const QByteArray dir = QStandardPaths::writableLocation(location).toLocal8Bit();
 	if(dir.isEmpty() || dir.size() >= MAX_PATH || folder == CSIDL_PROGRAM_FILES)
 		return E_FAIL;

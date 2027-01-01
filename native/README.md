@@ -66,7 +66,7 @@ makes Windows plugins (VST 2, 64 bit) available as Linux plugins through
 Wine. The tracker itself does not use Wine. On Arch Linux:
 
     sudo pacman -S wine
-    paru -S yabridge-wine10-git yabridgectl-wine10-git
+    yay -S yabridge-wine10-git yabridgectl-wine10-git
     yabridgectl add ~/.wine/drive_c/path/to/plugins
     yabridgectl sync
 
@@ -77,6 +77,18 @@ newer once a plugin window was moved. The branch `new-wine10-embedding`, which
 the packages above are made of, works with Wine 11.23. On a Wayland desktop,
 plugins appear in a window of their own next to the one with the menu.
 VST 3 plugins are not supported, as in OpenMPT for Windows.
+
+## Android
+
+The same program runs on Android tablets and Chromebooks with Android 9 or later
+(ARM64 and x86_64), through Qt for Android. It is meant for devices with a
+keyboard and a mouse or touchpad. `native/android` contains what differs: sound
+through AAudio, title bars for dialogs, unpacking of fonts and a small
+SoundFont, and the package. On the first start, Android asks for access to all
+files, which the file dialogs need.
+
+Plugins for Windows or Linux and MIDI devices do not work there. Android can end
+programs in the background, so save before switching to other programs for long.
 
 ## Packages
 

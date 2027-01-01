@@ -1,6 +1,6 @@
 # Native Linux build of the OpenMPT tracker (work in progress).
 cmake_minimum_required(VERSION 3.20)
-project(openmpt-native CXX)
+project(openmpt-native C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -8,17 +8,26 @@ if(NOT CMAKE_BUILD_TYPE)
 	set(CMAKE_BUILD_TYPE Release)
 endif()
 
+set(ANDROID_VERSION_CODE 1 CACHE STRING "Number that gets higher with every version")
+set(ANDROID_VERSION_NAME 1.33 CACHE STRING "Version shown by Android")
 option(NATIVE_TESTS "Include the checks that operate the program (--selftest, --patterntest...)" ON)
 
 find_package(Qt6 REQUIRED COMPONENTS Widgets)
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
-find_package(PkgConfig REQUIRED)
-pkg_check_modules(CODECS REQUIRED IMPORTED_TARGET zlib libmpg123 ogg vorbis vorbisfile)
-pkg_check_modules(TBB REQUIRED IMPORTED_TARGET tbb)  # Parallel algorithms of the C++ library
-pkg_check_modules(XCB REQUIRED IMPORTED_TARGET xcb)  # Windows of plugins
-pkg_check_modules(PULSE REQUIRED IMPORTED_TARGET libpulse libpulse-simple)
-
 get_filename_component(ROOT ${CMAKE_CURRENT_SOURCE_DIR} DIRECTORY)
+
+if(ANDROID)
+	set(NATIVE_TESTS OFF)
+	include(android/Libraries.cmake)
+else()
+	find_package(PkgConfig REQUIRED)
+	pkg_check_modules(CODECS REQUIRED IMPORTED_TARGET zlib libmpg123 ogg vorbis vorbisfile)
+	pkg_check_modules(TBB REQUIRED IMPORTED_TARGET tbb)  # Parallel algorithms of the C++ library
+	pkg_check_modules(XCB REQUIRED IMPORTED_TARGET xcb)  # Windows of plugins
+	pkg_check_modules(PULSE REQUIRED IMPORTED_TARGET libpulse libpulse-simple)
+	set(LIBRARIES PkgConfig::CODECS PkgConfig::PULSE PkgConfig::TBB)
+	set(APP_LIBRARIES atomic PkgConfig::XCB)
+endif()
 set(RESOURCES ${CMAKE_CURRENT_BINARY_DIR}/resources.cpp)
 file(GLOB_RECURSE RESOURCE_FILES ${ROOT}/mptrack/res/*)
 add_custom_command(OUTPUT ${RESOURCES}
@@ -63,8 +72,8 @@ set(NATIVE mfc/gdiqt.cpp mfc/lists.cpp mfc/mfcqt.cpp mfc/NativeDialog.cpp mfc/pa
 
 add_library(engine STATIC ${ENGINE})
 add_library(tracker OBJECT ${TRACKER} ${ADAPTED_SOURCES})
-add_executable(openmpt-native $<TARGET_OBJECTS:tracker> ${RESOURCES} ${NATIVE} app/main.cpp app/AppNative.cpp app/VstNative.cpp app/NotPorted.cpp)
-target_link_libraries(openmpt-native PRIVATE engine Qt6::Widgets atomic PkgConfig::XCB ${CMAKE_DL_LIBS})
+qt_add_executable(openmpt-native MANUAL_FINALIZATION $<TARGET_OBJECTS:tracker> ${RESOURCES} ${NATIVE} app/main.cpp app/AppNative.cpp app/VstNative.cpp app/NotPorted.cpp)
+target_link_libraries(openmpt-native PRIVATE engine Qt6::Widgets ${APP_LIBRARIES} ${CMAKE_DL_LIBS})
 if(NATIVE_TESTS)
 	find_package(Qt6 REQUIRED COMPONENTS Test)
 	target_sources(openmpt-native PRIVATE app/BarTest.cpp app/MidiTest.cpp app/BankTest.cpp app/ExportTest.cpp app/PanelTest.cpp app/PatternTest.cpp app/SettingsTest.cpp app/VstTest.cpp)
@@ -78,12 +87,18 @@ foreach(target engine tracker openmpt-native)
 		MPT_WITH_PULSEAUDIO MPT_WITH_PULSEAUDIOSIMPLE)
 	target_include_directories(${target} PRIVATE ${ADAPTED} mfc ${ROOT} ${ROOT}/src ${ROOT}/common ${ROOT}/soundlib ${ROOT}/mptrack ${ROOT}/mptrack/plugins ${ROOT}/include ${ROOT}/include/SignalsmithStretch ${ROOT}/include/pitch-detection/include)
 	target_compile_options(${target} PRIVATE $<IF:$<VERSION_LESS:$<CXX_COMPILER_VERSION>,13>,-fpermissive,-Wno-changes-meaning> -fno-strict-aliasing -fno-delete-null-pointer-checks)  # MFC allows GetSafeHwnd() without a window
-	target_link_libraries(${target} PRIVATE PkgConfig::CODECS PkgConfig::PULSE PkgConfig::TBB)
+	target_link_libraries(${target} PRIVATE ${LIBRARIES})
 endforeach()
 target_precompile_headers(engine PRIVATE mfc/stdafx.h)
 target_precompile_headers(tracker PRIVATE mfc/stdafx.h)
 
 target_compile_definitions(openmpt-native PRIVATE MPTRACK_RES="${ROOT}/mptrack/res")
+
+if(ANDROID)
+	target_sources(openmpt-native PRIVATE android/Android.cpp)
+	include(android/Package.cmake)
+	return()
+endif()
 
 # The program looks for its own files next to the executable, so it gets a folder of its own
 include(GNUInstallDirs)

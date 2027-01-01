@@ -1021,3 +1021,4 @@
 *.deb
 *.rpm
 *.pkg.tar.*
+*.apk

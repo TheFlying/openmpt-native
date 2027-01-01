@@ -1,7 +1,9 @@
 #!/bin/bash
 # Installs a package on clean systems, starts the program there with a MIDI file and checks that it finds sounds for it.
 #
-# Usage: test.sh appimage|arch|deb|rpm [x86_64|aarch64]
+# Android packages for x86_64 start in an emulator (needs /dev/kvm), those for aarch64 are only looked at.
+#
+# Usage: test.sh appimage|arch|deb|rpm|android [x86_64|aarch64]
 set -euo pipefail
 
 cd "$(dirname "$(readlink -f "$0")")"
@@ -29,6 +31,8 @@ case $format in
 		package=$(ls "$packages"/openmpt-linux-git-*"$commit-1-$arch".pkg.tar.*)
 		install="pacman -U --noconfirm \$package > /dev/null"
 		systems=("openmpt-package-arch:$arch") ;;
+	android)
+		package=$(ls "$packages"/OpenMPT-*"$commit-android-$arch.apk") ;;
 esac
 
 if [ "$(wc -l <<< "$package")" != 1 ] || [ ! -f "$package" ]; then
@@ -39,6 +43,13 @@ results=$root/native/build/packages/test-$format-$arch
 rm -rf "$results"
 python3 ../test/make_midi.py "$results" > /dev/null
 rm -r "$results/soundfonts"  # The one that comes with the package has to be found
+if [ "$format" = android ]; then
+	docker build -q -t openmpt-emulator android/emulator
+	options=()
+	[ "$arch" != x86_64 ] || options=(--device /dev/kvm)
+	docker run --rm "${options[@]}" -e ARCH="$arch" -e owner="$(id -u):$(id -g)" -v "$package:/app.apk:ro" -v "$results:/results" openmpt-emulator bash /test.sh
+	exit
+fi
 for system in "${systems[@]}"; do
 	name=${system//[:\/]/-}
 	echo "== $system"

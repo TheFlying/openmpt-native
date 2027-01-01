@@ -4,6 +4,7 @@
 
 #include "win32.h"
 
+#include <ctime>
 #include <algorithm>
 #include <map>
 #include <memory>

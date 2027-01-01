@@ -15,7 +15,9 @@
 
 #include <dlfcn.h>
 #include <elf.h>
+#ifndef __ANDROID__
 #include <xcb/xcb.h>
+#endif
 
 HMODULE LoadLibrary(const char *path)
 {
@@ -53,6 +55,12 @@ mpt::PathString PluginFolder(const mpt::PathString &last)
 	return last.empty() && QDir{folder}.exists() ? mpt::PathString::FromWide(folder.toStdWString()) : last;
 }
 
+#ifdef __ANDROID__
+// Plugins get sliders
+bool CanShowPluginWindow() { return false; }
+void *PluginParentWindow(HWND, const CString &) { return nullptr; }
+CSize PluginAreaSize(HWND, int width, int height) { return {width, height}; }
+#else
 ////////////////////////////////////////////////////////////////////////////////
 // Plugins for Linux draw into a window of the X server. On an X11 desktop, that is a part of the editor window.
 // Wayland has no windows of other programs or libraries, so there it is a window of its own on the X server for
@@ -228,5 +236,7 @@ CSize PluginAreaSize(HWND hwnd, int width, int height)
 	const double scale = area->devicePixelRatioF();
 	return {static_cast<int>(std::ceil(width / scale)), static_cast<int>(std::ceil(height / scale))};
 }
+
+#endif  // __ANDROID__
 
 OPENMPT_NAMESPACE_END

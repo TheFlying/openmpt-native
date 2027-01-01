@@ -2,6 +2,9 @@
 
 #include "stdafx.h"
 
+#include <QFile>
+#include <QStandardPaths>
+
 #include <cerrno>
 #include <cstdlib>
 #include <filesystem>
@@ -63,6 +66,9 @@ bool native_fs::delete_tree(const mpt::PathString &path)
 mpt::PathString common_directories::get_application_directory()
 {
 	std::error_code e;
+#ifdef __ANDROID__
+	return FromStd(QFile::encodeName(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + "/program/").toStdString());  // Filled by SetUpAndroid
+#endif
 	return FromStd(stdfs::read_symlink("/proc/self/exe", e).parent_path().string() + "/");
 }
 mpt::PathString common_directories::get_temp_directory()

@@ -492,6 +492,9 @@ inline BOOL SetPriorityClass(HANDLE, DWORD) { return TRUE; }
 inline UINT midiInGetNumDevs() { return 0; }
 // Only used around Windows structured exceptions, which cannot happen here
 struct StructuredException { };
+#ifndef __try
+#define __try try  // GCC's library has it already
+#endif
 #define __except(filter) catch(const StructuredException &)
 HRESULT CoCreateGuid(GUID *guid);
 

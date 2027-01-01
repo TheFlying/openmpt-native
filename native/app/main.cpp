@@ -23,6 +23,10 @@
 
 #include <cstdio>
 
+#ifdef __ANDROID__
+#include "../android/Android.h"
+#endif
+
 #include "Tests.h"
 
 OPENMPT_NAMESPACE_BEGIN
@@ -205,10 +209,16 @@ int main(int argc, char **argv)
 	pointers.push_back(nullptr);
 
 	QApplication app{count, pointers.data()};
+#ifdef __ANDROID__
+	SetUpAndroid();
+#endif
 	QGuiApplication::setDesktopFileName("openmpt-linux");  // Gives the windows their icon on Wayland
 	QApplication::setQuitOnLastWindowClosed(false);
 	::setlocale(LC_NUMERIC, "C");
 	ApplyWindowsLook(g_dark);
+#ifdef __ANDROID__
+	SetAndroidFonts();
+#endif
 	InstallKeyboard();
 	return renderAll.isEmpty() ? RunTracker(test, picture) : RenderAll(renderAll);
 }

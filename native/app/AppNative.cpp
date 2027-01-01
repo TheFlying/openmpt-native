@@ -21,6 +21,13 @@
 #include "../soundlib/mod_specifications.h"
 
 #include <QFileDialog>
+#ifdef __ANDROID__
+#include <QAbstractItemView>
+#include <QApplication>
+#include <QDir>
+#include <QSplitter>
+#include <QUrl>
+#endif
 #include <QFileInfo>
 
 OPENMPT_NAMESPACE_BEGIN
@@ -129,6 +136,22 @@ bool FileDialog::Show(CWnd *parent)
 	m_filenames.clear();
 	const QString caption = m_caption.IsEmpty() ? (m_load ? "Open" : "Save As") : QString::fromWCharArray(m_caption);
 	QFileDialog dialog{ParentWidget(parent), caption, ToQ(m_workingDirectory)};
+#ifdef __ANDROID__
+	QList<QUrl> places;
+	for(const char *folder : {"", "/Download", "/Documents", "/Music"})
+		places << QUrl::fromLocalFile(QString{"/storage/emulated/0"} + folder);
+	for(const QFileInfo &card : QDir{"/storage"}.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot))  // Memory cards and USB sticks
+	{
+		if(card.fileName() != "emulated" && card.fileName() != "self")
+			places << QUrl::fromLocalFile(card.filePath());
+	}
+	dialog.setSidebarUrls(places);
+	for(QAbstractItemView *view : dialog.findChildren<QAbstractItemView *>())
+		view->setFont(QApplication::font());
+	if(auto splitter = dialog.findChild<QSplitter *>())
+		splitter->setSizes({120, 420});
+	dialog.resize(700, 420);
+#endif
 	dialog.setAcceptMode(m_load ? QFileDialog::AcceptOpen : QFileDialog::AcceptSave);
 	dialog.setFileMode(!m_load ? QFileDialog::AnyFile : m_multiSelect ? QFileDialog::ExistingFiles : QFileDialog::ExistingFile);
 
