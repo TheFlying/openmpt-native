@@ -47,14 +47,12 @@ mptrack.ini), so the normal colours are not changed.
 
 ## Build
 
-Needs Qt 6, CMake, Python 3 and the development files of zlib, libmpg123, ogg,
-vorbis, libpulse, libxcb and oneTBB. In the repository root:
+The [main README](../README.md#building-this-version-yourself) has the steps for
+each distribution. To run the checks after building:
 
-    make
-    cmake -S native -B native/build
-    cmake --build native/build
-    ctest --test-dir native/build
-    native/build/openmpt-native test/test.xm          # add --dark for dark mode
+    ctest --test-dir native/build --output-on-failure
+
+The check `settings` needs at least one installed font, such as Liberation.
 
 `--help` lists the options for checks. `--playtest` needs a sound server and is
 not part of ctest.
